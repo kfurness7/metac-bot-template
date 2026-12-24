@@ -62,10 +62,11 @@ second top model first, then a critic that challenges each forecast until the tw
 
 ## Where things stand
 
-December 24, 2026: built, and tested only with pretend services. Nothing has run on GitHub, asked
-a real model or posted yet. The first real step is the free setup check, because one bot maker
-found that Cloudflare blocked GitHub's machines. Then comes the dry run, which decides between
-setups D and C. Update this section as steps get done.
+December 24, 2026: built. The tests pass on GitHub's machines too, but only with pretend services.
+Nothing has asked a real model or posted yet. The first real step is the free setup check, because
+one bot maker found that Cloudflare blocked GitHub's machines. No credit should be bought before
+that passes. Then comes the dry run, which decides between setups D and C. Update this section as
+steps get done.
 
 ## Dates
 

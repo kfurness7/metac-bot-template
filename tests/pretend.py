@@ -74,6 +74,7 @@ class PretendOpenRouter:
         self.listing: list[dict] = [FLEX_LISTING]
         self.usage = 0.0
         self.limit: float | None = 47.0
+        self.never_paid = False
         self.truncate: set[int] = set()
         self.key_status = 200
 
@@ -96,7 +97,7 @@ class PretendOpenRouter:
                     "usage": self.usage,
                     "limit": self.limit,
                     "limit_remaining": left,
-                    "is_free_tier": False,
+                    "is_free_tier": self.never_paid,
                 }
             }
         )

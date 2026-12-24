@@ -14,12 +14,12 @@ This bot enters Metaculus's [FutureEval](https://www.metaculus.com/futureeval/) 
 
 ## Setting it up
 
-Do these in order. Before step 8, only the credit in step 2, the practice run and the test post cost anything.
+Do these in order. Steps 1 to 4 are free.
 
 ### 1. Switch on GitHub's side
 
 1. In this repo, open **Settings**. Under **General**, scroll to **Features** and tick **Issues**. That's how the bot reaches you: it opens an issue, and GitHub emails it to you.
-2. Open the **Actions** tab and click **I understand my workflows, go ahead and enable them**.
+2. Open the **Actions** tab. If it shows **I understand my workflows, go ahead and enable them**, click that.
 3. On the same tab, click **4. Forecast in contests** on the left. If you see an **Enable workflow** button, press it. Do the same for **5. Weekly review**. Both do nothing until step 8.
 
 ### 2. Make three accounts
@@ -27,10 +27,10 @@ Do these in order. Before step 8, only the credit in step 2, the practice run an
 | Where | What to do | You get |
 |---|---|---|
 | [Metaculus](https://www.metaculus.com/accounts/settings/bots/) | Sign up, open **My Forecasting Bots** and click **Create Bot** | The bot's token |
-| [OpenRouter](https://openrouter.ai/settings/keys) | Create a key with a **credit limit of $47 that never resets**. On the [Credits page](https://openrouter.ai/settings/credits), make sure **auto top-up is off** and buy **$15** | An API key |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Create a key with a **credit limit of $47 that never resets**. Don't buy any credit yet | An API key |
 | [Exa](https://dashboard.exa.ai) | Sign up. It has free credit every month and doesn't need a card | An API key |
 
-Why $47? OpenRouter adds a 5.5% fee, so $47 of credit costs $49.59. Buy the other $32 before the season starts. Unused credit can't be refunded after 24 hours, so there's no reason to buy it all at once.
+Why $47? OpenRouter adds a 5.5% fee, so $47 of credit costs $49.59.
 
 ### 3. Save the keys
 
@@ -50,7 +50,10 @@ Open the **Actions** tab, click **1. Check setup (free)**, then **Run workflow**
 
 ### 5. Practice run (posts nothing)
 
-Run **2. Practice run** the same way and type `YES`. It answers ten closed questions of every type and shows what each one cost. Expect it to cost about $1. It can't go over $2.50.
+1. On OpenRouter's [Credits page](https://openrouter.ai/settings/credits), make sure **auto top-up is off**, then buy **$15** of credit. The fee makes it $15.83.
+2. Run **2. Practice run** the same way as the check and type `YES`. It answers ten closed questions of every type and shows what each one cost. Expect about $1. It can't go over $2.50.
+
+Unused credit can't be refunded after 24 hours. That's why you buy it in two parts, and only once the free check passes.
 
 ### 6. Test post
 
@@ -87,9 +90,10 @@ A test run there should succeed with status 204.
 
 ### 8. Enter a contest
 
-1. Fill in the first section of Metaculus's [participation form](https://forms.gle/aQdYMq9Pisrf1v7d8). It's required every season.
-2. Open **Settings > Secrets and variables > Actions** and choose the **Variables** tab.
-3. Click **New repository variable** and add the switch you want from the table below.
+1. Before the main season, buy the other **$32** of credit. The first $15 covers the practice run, the test post and one MiniBench round.
+2. Fill in the first section of Metaculus's [participation form](https://forms.gle/aQdYMq9Pisrf1v7d8). It's required every season.
+3. Open **Settings > Secrets and variables > Actions** and choose the **Variables** tab.
+4. Click **New repository variable** and add the switch you want from the table below.
 
 ## The switches
 

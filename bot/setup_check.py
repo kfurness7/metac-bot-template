@@ -122,6 +122,9 @@ class SetupCheck:
                         "choose no reset, so the limit covers the whole season.")  # fmt: skip
         if float(limit) > settings.HARD_LIMIT:
             return Line(name, FIX, f"The limit is ${float(limit):.2f}. Lower it to $47.")
+        if info.get("is_free_tier"):  # true until the account has paid for credit once
+            return Line(name, LOOK, "The key and its limit are fine. No credit has been bought yet, "
+                        "and the practice run will need some.")  # fmt: skip
         left = float(info.get("limit_remaining") or 0)
         return Line(name, OK, f"Limit ${float(limit):.2f}, spent ${spent:.2f}, left ${left:.2f}")
 

@@ -56,6 +56,11 @@ async def test_a_missing_or_high_key_limit_must_be_fixed(checked, limit):
     assert lines["OpenRouter key and limit"].result == FIX
 
 
+async def test_a_limit_is_not_mistaken_for_credit(checked):
+    line = (await checked(lambda s: setattr(s.openrouter, "never_paid", True)))["OpenRouter key and limit"]
+    assert line.result == LOOK and "No credit has been bought yet" in line.detail
+
+
 async def test_a_leaky_box_must_be_fixed(checked):
     lines = await checked(box="OPEN: reached 1.1.1.1")
     assert lines["Locked Python box"].result == FIX

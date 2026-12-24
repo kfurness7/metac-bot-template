@@ -65,23 +65,24 @@ second top model first, then a critic that challenges each forecast until the tw
 
 ## Where things stand
 
-December 24, 2026: built. The tests pass on GitHub's machines too, but only with pretend services.
-Nothing has asked a real model or posted yet. The first real step is the free setup check, because
-one bot maker found that Cloudflare blocked GitHub's machines. No credit should be bought before
-that passes. Then comes the dry run, which decides between setups D and C, and whether the research
-limits go up. Update this section as steps get done.
+December 24, 2026: built and merged. The free setup check passed on GitHub's machines, so
+Cloudflare doesn't block them. The keys, the key's limit, flex, search, the data sources, the Python
+box, alerts and timers all work. No credit has been bought yet, and nothing has asked a real model or
+posted. Next comes the dry run, which decides between setups D and C, and whether the research limits
+go up. Update this section as steps get done.
 
 ### Raising the research limits
 
 Only after the first dry run, and only if it averages under 9 cents. **A second dry run needs its
 own yes.** The limits are together in `bot/settings.py`.
 
-- Raise `USUAL_TOOL_CALLS` along with them. The bot mostly stops by itself, so the limits alone
-  hardly change the cost: in a simulation, from 8.5 to 8.6 cents.
+- Raise `USUAL_TOOL_CALLS` along with them. The owner has agreed to that. The bot mostly stops by
+  itself, so the limits alone hardly change the cost: in a simulation, from 8.5 to 8.6 cents.
 - The report's lines on why research ended and which tool calls were refused show what held it
   back. `MAX_MODEL_CALLS` and the 10-cent research stop can do that too.
 - More searches use more of Exa's free credit. The report shows how much ten questions took.
-- Longer research makes every request bigger, so check the 32-cent maximum again.
+- The 32-cent maximum per question, the season budget rules and the $47 limit stay as they are.
+  Longer research makes every request bigger, so check that the maximum still holds.
 
 ## Dates
 

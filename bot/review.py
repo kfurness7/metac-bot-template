@@ -293,7 +293,7 @@ class WeeklyReview:
             else:
                 lines.append(
                     f"Flex is still offered at ${listing['input']:g} in and ${listing['output']:g} "
-                    f"out, and was up {listing['uptime_1d']}% of the last day."
+                    f"out, and was up {listing['uptime_1d']} of the last day."
                 )
                 if turns and recent[-1].get("setup") == "D" and flex < 0.5 * len(turns):
                     self.problems.append(

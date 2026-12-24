@@ -1,6 +1,6 @@
 # Integrations
 
-This folder contains example scripts that integrate third-party tools and SDKs with the Metaculus forecasting bot template.
+This folder contains example scripts that integrate third-party tools and SDKs with the Metaculus forecasting bot template. They came with the starter, and the bot in this repo doesn't use them.
 
 ## Install
 
@@ -50,14 +50,14 @@ uv run --group integrations bot-review show <POST_ID> --forecaster R1:F3
 
 Two extras ship with this template:
 
-- **[.github/workflows/review_bot.yaml](../.github/workflows/review_bot.yaml)** runs the review weekly and attaches `review.json` and `review.md` to the run. It needs only `METACULUS_TOKEN`. It is off by default: set the repository variable `REVIEW_BOT_ENABLED` to `true` to turn it on (Settings → Secrets and variables → Actions → Variables).
+- **[.github/workflows/review_bot.yaml](../.github/workflows/review_bot.yaml)** has been replaced in this repo. It now writes this bot's own weekly review. See the [main README](../README.md).
 - **[.claude/skills/review-bot/SKILL.md](../.claude/skills/review-bot/SKILL.md)** drives the whole loop with Claude Code and writes up what it finds. Ask it to review how the bot did on a tournament.
 
 ### Keenable
 
 **[keenable_searcher.py](keenable_searcher.py)** - Uses [Keenable](https://docs.keenable.ai) web search as the bot's researcher. It searches the question text and passes the top results (title, URL, snippet) to the forecaster. Nothing extra to install.
 
-1. In `main.py`, pass `llms={"researcher": "keenable"}` to `SpringTemplateBot2027(...)` near the bottom (or change the `"researcher"` line if you already set `llms`). Other models keep their defaults.
+1. In the starter's `main.py`, which this repo has replaced, pass `llms={"researcher": "keenable"}` to `SpringTemplateBot2027(...)` near the bottom (or change the `"researcher"` line if you already set `llms`). Other models keep their defaults.
 2. Optional: add a `KEENABLE_API_KEY` to your `.env` or repository secrets. Without a key, everyone on the same IP address shares a limit of 1,000 requests per hour, so a key is recommended for a bot that runs on a schedule. Keys are free up to 100,000 requests a month (see [Keenable's docs](https://docs.keenable.ai/rate-limits)). Setting the key alone does not switch the researcher.
 
 ## Add your own

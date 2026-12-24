@@ -1,0 +1,273 @@
+"""
+The practice run: ten closed questions covering every type, with nothing posted.
+
+It has no Metaculus token and never talks to Metaculus, so it can't post even by
+mistake. The questions are stored in questions.json. It uses the real models, so it
+costs real money, and it stops by itself at a spending limit.
+
+This tests that the bot works and what it costs. It isn't a fair test of accuracy,
+because pages it reads today may already show the answer.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from forecasting_tools.data_models.data_organizer import DataOrganizer
+
+from bot import clock, curves, settings
+from bot.agent import Forecaster, Outcome, Shared
+from bot.answers import Forecast
+from bot.budget import make_plan
+from bot.logbook import Logbook
+from bot.openrouter import BadKey, OpenRouter, OutOfCredit
+from bot.question import BINARY, CHOICE, Question, from_library
+from bot.runner import record_of
+from bot.toolbox import PYTHON, READ, SEARCH, Services, ToolBox
+
+logger = logging.getLogger(__name__)
+
+QUESTIONS = Path(__file__).with_name("questions.json")
+AT_ONCE = 4
+SEASON_ALLOWANCE = 0.13  # what a question gets at the start of a season
+
+NAMES = {
+    "binary": "Yes or no",
+    "multiple_choice": "Multiple choice",
+    "numeric": "Number",
+    "discrete": "Whole number",
+    "date": "Date",
+}
+
+
+def load_questions(hours: float = 3) -> list[Question]:
+    """The practice questions, set up as if each one closes in `hours` from now."""
+    found = []
+    for post in json.loads(QUESTIONS.read_text()):
+        source = DataOrganizer.get_question_from_post_json(post)
+        for question in from_library(source, "practice"):
+            found.append(
+                replace(
+                    question,
+                    pretend_now=datetime.fromisoformat(post["asked_as_of"]),
+                    close_time=clock.utc_now() + timedelta(hours=hours),
+                    already_forecast=False,
+                )
+            )
+    return found
+
+
+def problem_with(question: Question, forecast: Forecast) -> str | None:
+    """Check an answer again, separately from the code that made it."""
+    if question.kind == BINARY:
+        if forecast.probability is None or not 0.01 <= forecast.probability <= 0.99:
+            return "the chance isn't between 1% and 99%"
+    elif question.kind == CHOICE:
+        chances = forecast.options or {}
+        if set(chances) != set(question.options):
+            return "the options don't match"
+        if abs(sum(chances.values()) - 1) > 1e-6 or min(chances.values()) <= 0:
+            return "the chances don't add up to 100%"
+    else:
+        try:
+            curves.check(question, forecast.curve or [])
+        except (curves.BadCurve, ValueError) as error:
+            return str(error)
+    return None
+
+
+@dataclass
+class Row:
+    question: Question
+    outcome: Outcome | None = None
+    problem: str = ""
+
+    @property
+    def passed(self) -> bool:
+        return self.outcome is not None and self.outcome.forecast is not None and not self.problem
+
+
+class PracticeRun:
+    def __init__(
+        self,
+        router: OpenRouter,
+        services: Services,
+        logbook: Logbook,
+        setup: str,
+        spending_limit: float,
+        only: int | None = None,
+    ):
+        self.router = router
+        self.services = services
+        self.logbook = logbook
+        self.setup = setup
+        self.spending_limit = spending_limit
+        questions = load_questions()
+        self.rows = [Row(question) for question in questions[: only or len(questions)]]
+        self.shared = Shared(router)
+        self._running = 0
+        self._change = asyncio.Condition()
+
+    async def go(self) -> None:
+        await self.services.python.prepare()
+        await asyncio.gather(*(self._one(row) for row in self.rows))
+
+    async def _one(self, row: Row) -> None:
+        if not await self._may_start():
+            row.problem = "skipped, to stay under the practice run's spending limit"
+            return
+        try:
+            await self._answer(row)
+        finally:
+            async with self._change:
+                self._running -= 1
+                self._change.notify_all()
+
+    async def _may_start(self) -> bool:
+        """Wait for a free place. Start only if the dearest possible question would still fit."""
+
+        def fits() -> bool:
+            most = (self._running + 1) * settings.MOST_ONE_QUESTION_CAN_COST
+            return self.router.usage.cost + most <= self.spending_limit
+
+        async with self._change:
+            await self._change.wait_for(
+                lambda: self._running == 0 or (self._running < AT_ONCE and fits())
+            )
+            if not fits():
+                return False
+            self._running += 1
+            return True
+
+    async def _answer(self, row: Row) -> None:
+        box = ToolBox(row.question, self.services)
+        plan = make_plan(SEASON_ALLOWANCE, self.setup)
+        try:
+            row.outcome = await Forecaster(row.question, self.shared, box, plan).run()
+        except (OutOfCredit, BadKey) as error:
+            row.problem = f"OpenRouter refused: {error}"
+            return
+        except Exception as error:
+            logger.exception("Practice question %s broke", row.question.question_id)
+            row.problem = f"the bot broke ({type(error).__name__})"
+            return
+        self.logbook.add(record_of(row.outcome, box, self.setup))
+        if row.outcome.forecast is None:
+            row.problem = "; ".join(row.outcome.problems[-2:]) or "no answer"
+        else:
+            row.problem = problem_with(row.question, row.outcome.forecast) or ""
+        logger.info("Practice question %s done", row.question.question_id)
+
+    # ------------------------------------------------------------------
+
+    @property
+    def average_cost(self) -> float:
+        done = [row.outcome.cost for row in self.rows if row.outcome]
+        return sum(done) / len(done) if done else 0.0
+
+    @property
+    def passed(self) -> bool:
+        return all(row.passed for row in self.rows)
+
+    def report(self) -> str:
+        usage = self.router.usage
+        good = sum(row.passed for row in self.rows)
+        lines = [
+            f"# Practice run, setup {self.setup}: {good} of {len(self.rows)} answers are valid",
+            "",
+            "Nothing was posted. These questions closed long ago.",
+            "",
+            f"- **Average cost: {100 * self.average_cost:.1f} cents a question** "
+            f"(total ${usage.cost:.2f})",
+            f"- {usage.flex_served} replies came at the half price and {usage.normal_calls} at "
+            f"normal prices. Flex was busy {usage.flex_refused} time(s).",
+        ]
+        if usage.wrong_tier:
+            lines.append(f"- {usage.wrong_tier} flex request(s) were served at another tier.")
+        search = self.services.searcher.usage
+        lines.append(
+            f"- Free search credit used: ${search.free_credit_used:.3f} for {search.searches} "
+            f"searches and {search.pages} saved pages"
+        )
+        for problem, count in search.problems.items():
+            lines.append(f"- Search problem ({count}x): {problem}")
+        lines += ["", self._verdict(), ""]
+        lines += [
+            "| # | Type | Question | Forecast | Real answer | Cost | Time | Searches, pages, code "
+            "| Result |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for number, row in enumerate(self.rows, start=1):
+            question, outcome = row.question, row.outcome
+            forecast = outcome.forecast if outcome else None
+            tools = [t["tool"] for t in outcome.tools] if outcome else []
+            lines.append(
+                "| "
+                + " | ".join(
+                    _cell(text)
+                    for text in (
+                        str(number),
+                        NAMES.get(question.kind, question.kind),
+                        question.title[:90],
+                        _short(question, forecast) if forecast else "none",
+                        _real(question),
+                        f"{100 * outcome.cost:.1f}¢" if outcome else "0",
+                        f"{outcome.seconds / 60:.0f} min" if outcome else "",
+                        f"{tools.count(SEARCH)}, {tools.count(READ)}, {tools.count(PYTHON)}",
+                        "valid" if row.passed else f"**{row.problem}**",
+                    )
+                )
+                + " |"
+            )
+        lines += [
+            "",
+            "This checks that the bot works and what it costs. It doesn't measure accuracy, "
+            "because pages it read today may already show the answer.",
+        ]
+        others = sorted({row.outcome.how for row in self.rows if row.outcome} - {f"setup {self.setup}"})
+        if others:
+            lines += ["", f"Some answers came from elsewhere: {', '.join(others)}."]
+        return "\n".join(lines) + "\n"
+
+    def _verdict(self) -> str:
+        if not self.passed:
+            return "**Not ready.** Send this page to Claude before going further."
+        cents = 100 * self.average_cost
+        if self.setup == "D" and self.average_cost > settings.SETUP_D_MAX_AVERAGE:
+            return (
+                f"**Works, but too expensive.** {cents:.1f} cents is over the 11-cent limit for "
+                "setup D, so the plan is to switch to setup C and practice with that."
+            )
+        return "**Passed.** Every answer is valid and the cost is within budget."
+
+
+def _cell(text: str) -> str:
+    return " ".join(text.replace("|", "/").split())
+
+
+def _short(question: Question, forecast: Forecast) -> str:
+    if question.kind == BINARY:
+        return f"{forecast.probability:.0%} yes"
+    if question.kind == CHOICE:
+        name, chance = max((forecast.options or {}).items(), key=lambda item: item[1])
+        return f"{name}: {chance:.0%}"
+    low, middle, high = curves.quantiles(question, forecast.curve or [], (0.05, 0.5, 0.95))
+    return (
+        f"{curves.show(question, middle)} ({curves.show(question, low)} to "
+        f"{curves.show(question, high)})"
+    )
+
+
+def _real(question: Question) -> str:
+    answer = question.resolution or "not recorded"
+    fixed = {"above_upper_bound": "above the range", "below_lower_bound": "below the range"}
+    if answer in fixed:
+        return fixed[answer]
+    if question.kind == "date":
+        return answer[:10]
+    return answer

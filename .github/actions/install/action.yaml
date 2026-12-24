@@ -1,0 +1,22 @@
+name: Install the bot
+description: Python, uv and the exact package versions listed in uv.lock
+
+inputs:
+  flags:
+    description: Extra flags for uv sync
+    default: "--no-dev"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+    # From PyPI, where a published version can't be swapped out. No outside action runs
+    # next to the bot's keys.
+    - shell: bash
+      env:
+        FLAGS: ${{ inputs.flags }}
+      run: |
+        python -m pip install --quiet --disable-pip-version-check uv==0.13.1
+        uv sync --locked $FLAGS

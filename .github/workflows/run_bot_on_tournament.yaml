@@ -1,45 +1,116 @@
-name: Forecast on new AI tournament questions
+# The bot itself. It does nothing until a contest is switched on, under
+# Settings > Secrets and variables > Actions > Variables:
+#   ENTER_SEASON      on           enters the main season
+#   ENTER_MINIBENCH   2027-01-11   enters the MiniBench round that starts that Monday
+name: "4. Forecast in contests"
+run-name: ${{ github.event_name == 'schedule' && 'Look for questions (GitHub timer)' || 'Look for questions' }}
 
 on:
-  workflow_dispatch:
+  workflow_dispatch: # cron-job.org starts it this way every 15 minutes
   schedule:
-    - cron: "7,27,47 * * * *" # every 20 min, offset off the hour. Make sure to skip already-forecasted questions!
+    - cron: "7,27,47 * * * *" # GitHub's own timer skips many runs, so it's only the backup
 
-# Add concurrency group to prevent parallel runs
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+permissions: {}
 
-
-# Daily job to run the simple forecast bot
 jobs:
-  forecast_job:
-    runs-on: ubuntu-latest # determines the machine that will run the job - keep as is
-    steps: # sets up the steps that will be run in order
-      # setup repository with all necessary dependencies - keep as is
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+  gate:
+    name: Is there anything to do?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # so GitHub doesn't pause the schedules after 60 days without changes
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+      problems: ${{ steps.gate.outputs.problems }}
+    steps:
+      - uses: actions/checkout@v6
         with:
-          python-version: "3.11"
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
-        with:
-          version: "0.13.1"
-      - name: Install dependencies
-        run: uv sync --locked
-      - name: Run bot
-        run: |
-          uv run python main.py
-        # this reads the environment variables from the github repository.
-        # Store under Settings --> Secrets and variables --> Actions
+          persist-credentials: false
+      - id: gate
+        name: Look at the switches and at other runs
+        run: python3 -m bot.gate forecast
         env:
-          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
-          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
-          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ENTER_SEASON: ${{ vars.ENTER_SEASON }}
+          ENTER_MINIBENCH: ${{ vars.ENTER_MINIBENCH }}
+
+  forecast:
+    name: Forecast
+    needs: gate
+    # If the check above broke, go ahead anyway. The bot reads the switches again itself.
+    if: ${{ !cancelled() && needs.gate.outputs.go != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    concurrency:
+      group: forecasting
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      problems: ${{ steps.bot.outputs.problems }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - id: bot
+        name: Forecast and post
+        timeout-minutes: 235
+        run: uv run --no-sync python main.py run
+        env:
+          ALLOW_POSTING: "on"
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
-          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
-          KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          ENTER_SEASON: ${{ vars.ENTER_SEASON }}
+          ENTER_MINIBENCH: ${{ vars.ENTER_MINIBENCH }}
+          BOT_SETUP: ${{ vars.BOT_SETUP }}
+          AI_CREDIT_USD: ${{ vars.AI_CREDIT_USD }}
+      - name: Keep the encrypted log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: forecast-log
+          path: out/log.enc
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Keep the public report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: report
+          path: |
+            out/problems.json
+            out/summary.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  alert:
+    name: Tell the owner
+    needs: [gate, forecast]
+    if: >-
+      ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      || needs.gate.outputs.problems || needs.forecast.outputs.problems) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        continue-on-error: true # there's no report when the bot broke early
+        with:
+          name: report
+          path: found
+      - name: Open an issue, or add to the open one
+        run: python3 -m bot.alerts problems found
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOB_RESULTS: '{"first check": "${{ needs.gate.result }}", "forecast": "${{ needs.forecast.result }}"}'
+          EXTRA_PROBLEMS: ${{ needs.gate.outputs.problems }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

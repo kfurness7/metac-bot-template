@@ -239,11 +239,12 @@ class OpenRouter:
                 price_in * 1e6 <= lane.max_input_price
                 and price_out * 1e6 <= lane.max_output_price
             ):
+                uptime = _number(endpoint.get("uptime_last_1d"))
                 return {
                     "tag": endpoint.get("tag"),
                     "input": round(price_in * 1e6, 4),
                     "output": round(price_out * 1e6, 4),
-                    "uptime_1d": endpoint.get("uptime_last_1d"),
+                    "uptime_1d": "an unknown share" if uptime is None else f"{uptime:.1f}%",
                 }
         return None
 

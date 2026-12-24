@@ -22,7 +22,7 @@ FLEX_LISTING = {
     "service_tier": "flex",
     "tag": "openai/flex",
     "pricing": {"prompt": "0.000001", "completion": "0.000005"},
-    "uptime_last_1d": 98.4,
+    "uptime_last_1d": 98.47222222222223,
 }
 
 

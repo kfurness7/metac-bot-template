@@ -17,7 +17,7 @@ How the money works:
 
 ## The owner's rules
 
-- **Nothing that costs money or posts a forecast runs until the owner says yes to that exact step.** The dry run, the test post, the rehearsal and the season each need their own yes. Merging a pull request isn't one.
+- **Nothing that costs money or posts a forecast runs until the owner says yes to that exact step.** Every dry run, the test post, the rehearsal and the season each need their own yes. Merging a pull request isn't one.
 - **Never ask for a key or password in chat.** Say where it goes in GitHub's settings. This repo is public, so never commit a key, a name or an email address.
 - The bot's Python code runs with **no keys and no internet**, because the bot reads untrusted web pages.
 - No AskNews and no LinkedIn: the owner doesn't want to verify their identity there. Don't raise it again.
@@ -41,6 +41,9 @@ How the money works:
 | **GPT-6.1 Sol on OpenRouter's flex tier** ($1 in, $5 out per million tokens) | Half the normal price. GPT-6.2 Sol has no flex tier |
 | **When flex refuses: wait and retry, then pay the normal price** once a question has under an hour left | OpenAI plans to retire flex. The weekly review checks that it still works |
 | Every request carries a **price ceiling** | Without one, OpenRouter would quietly charge double if flex disappeared |
+| **One reply may be 24,000 tokens long.** If a reply is cut off during research, it's lost, but the bot keeps researching | OpenAI advises leaving 25,000. Forcing the answer at that point wasted what research could still find |
+| **The final answer may go 30% past the main model's 16-cent stop.** The most a question can cost is still 32 cents | One long reply can use up those 16 cents. In a simulation, such questions otherwise never got the main model's answer |
+| **If the ten practice questions average under 9 cents, raise the search, page and tool-call limits** until they average 10 to 11 cents | About $15 would go unused otherwise. The season budget rules and the $47 limit stay as they are |
 | **Setup C is the backup:** GPT-6 Luna researches, GPT-6.2 Sol forecasts | Used if flex goes away, or if D averages over 11 cents in the dry run |
 | **Caps per question** on cost and tool calls, plus a season budget (`bot/settings.py`, `bot/budget.py`) | Keeps everything under $50. When money runs short the bot gets cheaper, never silent |
 | **$47 of credit, bought as $15 and later $32**, with a $47 limit on the key and auto top-up off | $47 costs $49.59 with OpenRouter's fee. Unused credit can't be refunded after 24 hours |
@@ -62,11 +65,24 @@ second top model first, then a critic that challenges each forecast until the tw
 
 ## Where things stand
 
-December 24, 2026: built. The tests pass on GitHub's machines too, but only with pretend services.
-Nothing has asked a real model or posted yet. The first real step is the free setup check, because
-one bot maker found that Cloudflare blocked GitHub's machines. No credit should be bought before
-that passes. Then comes the dry run, which decides between setups D and C. Update this section as
-steps get done.
+December 24, 2026: built and merged. The free setup check passed on GitHub's machines, so
+Cloudflare doesn't block them. The keys, the key's limit, flex, search, the data sources, the Python
+box, alerts and timers all work. No credit has been bought yet, and nothing has asked a real model or
+posted. Next comes the dry run, which decides between setups D and C, and whether the research limits
+go up. Update this section as steps get done.
+
+### Raising the research limits
+
+Only after the first dry run, and only if it averages under 9 cents. **A second dry run needs its
+own yes.** The limits are together in `bot/settings.py`.
+
+- Raise `USUAL_TOOL_CALLS` along with them. The owner has agreed to that. The bot mostly stops by
+  itself, so the limits alone hardly change the cost: in a simulation, from 8.5 to 8.6 cents.
+- The report's lines on why research ended and which tool calls were refused show what held it
+  back. `MAX_MODEL_CALLS` and the 10-cent research stop can do that too.
+- More searches use more of Exa's free credit. The report shows how much ten questions took.
+- The 32-cent maximum per question, the season budget rules and the $47 limit stay as they are.
+  Longer research makes every request bigger, so check that the maximum still holds.
 
 ## Dates
 
@@ -74,8 +90,9 @@ Each step still needs the owner's yes.
 
 - Week of January 4, 2027: buy the first $15 of credit, dry run, one test post.
 - **January 11:** MiniBench rehearsal, about 60 questions, $4 to $7.
-- Before January 25: buy the other $32, fill in the participation form.
-- **January 25:** the season's first questions open.
+- **By January 22:** buy the other $32, fill in the participation form, switch the season on. The
+  setup check found one season question already open. It closes January 25 at 05:59 UTC.
+- **January 25:** the season's other questions start opening.
 
 ## How it works
 

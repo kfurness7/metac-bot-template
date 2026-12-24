@@ -16,8 +16,10 @@ from tests.pretend import PretendMetaculus
 def checked(stage, monkeypatch):
     monkeypatch.setattr("forecasting_tools.util.misc.time.sleep", lambda _: None)
 
-    async def go(change=lambda s: None, box="LOCKED") -> dict:
+    async def go(change=lambda s: None, box="LOCKED", season=None) -> dict:
         metaculus = PretendMetaculus()
+        if season:
+            metaculus.add(1, settings.SEASON_ID, **season)
         async with stage(lambda *_: []) as s, TestServer(metaculus.app()) as server:
             async def run(code):
                 return BoxResult(box)
@@ -43,11 +45,30 @@ async def test_a_good_setup(checked, monkeypatch):
     assert not wrong
     assert lines["OpenRouter key and limit"].detail.startswith("Limit $47.00")
     assert lines["Half-price flex tier"].result == OK
+    assert "up 98.5% of the last day" in lines["Half-price flex tier"].detail
     assert "nothing will be posted" in lines["Contest switches"].detail
 
 
 async def test_missing_secrets_are_named(checked):
     assert "EXA_API_KEY" in (await checked())["Secrets"].detail
+
+
+LATER = {"status": "upcoming", "opened": -48, "hours": 51}
+OPEN = {"status": "open", "opened": 1, "hours": 2}
+OVER = {"status": "closed", "opened": 5, "hours": -2}
+
+
+@pytest.mark.parametrize(("season", "switch", "result", "words"), [
+    (LATER, "", OK, "1 question(s) visible, 0 open now. The next one opens "),
+    (OPEN, "", LOOK, "1 open now. The first of those closes "),
+    (OPEN, "on", OK, "1 open now. The first of those closes "),
+    (OVER, "", OK, "1 question(s) visible, 0 open now."),
+])  # fmt: skip
+async def test_it_says_whether_the_season_has_open_questions(checked, monkeypatch, season, switch, result, words):
+    monkeypatch.setenv("ENTER_SEASON", switch)
+    line = (await checked(season=season))["Season page"]
+    assert line.result == result and words in line.detail
+    assert ("isn't answering" in line.detail) == (result == LOOK)
 
 
 @pytest.mark.parametrize("limit", [None, 100.0])

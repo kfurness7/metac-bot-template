@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from bot import settings
+from bot import prompts, settings
 from bot.budget import Budget, make_plan
 from bot.logbook import LogLocked, Logbook, read_log
 
@@ -47,6 +47,19 @@ def test_every_lane_has_a_ceiling_and_flex_is_the_cheap_one():
     assert settings.SOL_FLEX.max_output_price < settings.SOL_NORMAL.output_price
 
 
+def test_the_bot_is_told_to_use_fewer_tools_than_it_may():
+    """What it's told decides how much it researches, so the two have to go up together."""
+    assert f"Most questions need {settings.USUAL_TOOL_CALLS} tool calls" in prompts.INSTRUCTIONS
+    assert int(settings.USUAL_TOOL_CALLS.split()[-1]) < settings.MAX_TOOL_CALLS
+
+
+def test_the_longest_reply_has_time_to_arrive():
+    """Even at 30 tokens a second. OpenRouter listed 34 to 47 for GPT-6.1 Sol."""
+    assert settings.MAX_OUTPUT_TOKENS / 30 < settings.FLEX_REQUEST_TIMEOUT
+    affordable = settings.HARD_STOP_COST / settings.SOL_NORMAL.output_price * 1e6
+    assert min(affordable, settings.MAX_OUTPUT_TOKENS) / 30 < settings.NORMAL_REQUEST_TIMEOUT
+
+
 @pytest.mark.parametrize("each", [0.08, 0.11, 0.15, 0.25])
 @pytest.mark.parametrize("count", [335, 400, 500])
 def test_no_season_can_break_the_budget(each, count):
@@ -56,7 +69,8 @@ def test_no_season_can_break_the_budget(each, count):
         budget.update({"usage": spent, "limit_remaining": 47 - spent}, 0)
         plan = budget.plan("season", run_cost=0, season_seen=number, minibench_seen=0, season_on=True)
         assert budget.left(0) > settings.LUNA_NORMAL.output_price * settings.MIN_OUTPUT_TOKENS / 1e6
-        spent += {"high": min(each, plan.hard_stop), "medium": min(0.6 * each, plan.hard_stop)}[plan.effort]
+        most = (1 + settings.ANSWER_EXTRA) * plan.hard_stop
+        spent += min({"high": each, "medium": 0.6 * each}[plan.effort], most)
     assert spent < 47.8
 
 

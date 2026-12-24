@@ -10,8 +10,9 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 
-from bot import github, settings
+from bot import clock, github, settings
 from bot.metaculus import Metaculus
 from bot.openrouter import BadKey, OpenRouter
 from bot.settings import Switches
@@ -102,8 +103,22 @@ class SetupCheck:
         return Line("Metaculus token", OK, "Metaculus accepts it")
 
     async def _season(self) -> Line:
-        opened = await self.metaculus.questions(settings.SEASON_ID, [])
-        text = f"{settings.SEASON_NAME}: {len(opened)} question(s) visible so far"
+        """The first questions could come early, and a missed question scores zero."""
+        found = await self.metaculus.questions(settings.SEASON_ID, [])
+        now, when = clock.utc_now(), "%B %-d at %H:%M UTC"
+        ahead = [q.open_time for q in found if q.open_time and q.open_time > now]
+        open_now = [
+            q for q in found
+            if q.is_open and q.open_time not in ahead and q.time_left() > timedelta(0)
+        ]  # fmt: skip
+        text = f"{settings.SEASON_NAME}: {len(found)} question(s) visible, {len(open_now)} open now."
+        if closing := [q.close_time for q in open_now if q.close_time]:
+            text += f" The first of those closes {min(closing):{when}}."
+        if ahead:
+            text += f" The next one opens {min(ahead):{when}}."
+        if open_now and not self.switches.season_on:
+            text += " The season is switched off, so the bot isn't answering."
+            return Line("Season page", LOOK, text)
         return Line("Season page", OK, text)
 
     async def _key(self) -> Line:
@@ -134,7 +149,7 @@ class SetupCheck:
             return Line("Half-price flex tier", LOOK, "Not offered at the agreed price right now. "
                         "The bot will use its backup setup (C).")  # fmt: skip
         return Line("Half-price flex tier", OK, f"${found['input']:g} in and ${found['output']:g} "
-                    f"out per million tokens, up {found['uptime_1d']}% of the last day")  # fmt: skip
+                    f"out per million tokens, up {found['uptime_1d']} of the last day")  # fmt: skip
 
     async def _search(self) -> Line:
         found = await self.services.searcher.search("Federal Reserve interest rate decision", days_back=30)

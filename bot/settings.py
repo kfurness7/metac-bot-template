@@ -129,6 +129,9 @@ GEMINI_BACKUP = Lane(
 #    goes away or D averages more than SETUP_D_MAX_AVERAGE in the practice run.
 
 SETUP_D_MAX_AVERAGE = 0.11
+# The owner's rule: if the ten practice questions average less than this, raise the limits
+# below on searches, pages and tool calls until they average 10 to 11 cents.
+SPARE_MONEY_BELOW = 0.09
 
 # --------------------------------------------------------------------------
 # Flex rules
@@ -138,8 +141,10 @@ SETUP_D_MAX_AVERAGE = 0.11
 # and tries again. With less, the bot pays the normal price.
 FLEX_CUTOFF = timedelta(hours=1)
 FLEX_WAITS_SECONDS = (10, 20, 40, 60, 90, 120, 180)  # the last one repeats
-FLEX_REQUEST_TIMEOUT = 15 * 60  # flex is slower; OpenAI suggests allowing 15 minutes
-NORMAL_REQUEST_TIMEOUT = 8 * 60
+# The longest reply takes about 12 minutes at the 35 tokens a second listed for this model.
+# Hanging up on one means paying for it and getting nothing.
+FLEX_REQUEST_TIMEOUT = 20 * 60
+NORMAL_REQUEST_TIMEOUT = 10 * 60
 NORMAL_WAITS_SECONDS = (2, 8, 20, 45)
 
 # With less than this left, stop researching and answer with what we have.
@@ -151,16 +156,20 @@ RUSH_WINDOW = timedelta(minutes=8)
 # Limits per question
 # --------------------------------------------------------------------------
 
+USUAL_TOOL_CALLS = "3 to 7"  # what the bot is told most questions need; raise it with the limits
 MAX_TOOL_CALLS = 14  # the spec's bots allow 60; ours are paid for out of $50
 MAX_MODEL_CALLS = 14
 MAX_SEARCHES = 5
 MAX_PAGES = 6
 MAX_PYTHON_RUNS = 6
 RESEARCH_STOP_COST = 0.10  # past this, the model must answer with what it has
-HARD_STOP_COST = 0.16  # past this, no more calls to the main model
+HARD_STOP_COST = 0.16  # past this, the main model may only still hand in its answer
+ANSWER_EXTRA = 0.3  # and that answer may go this share past the hard stop
 ABSOLUTE_STOP_COST = 0.24  # past this, only the cheapest backup may still answer
 MOST_ONE_QUESTION_CAN_COST = 0.32  # main model and every backup failing, checked by a test
-MAX_OUTPUT_TOKENS = 14_000  # per model reply; a reply this long costs 7 cents on flex
+# Per model reply, thinking included. OpenAI advises leaving room for 25,000. A reply this
+# long costs 12 cents on flex, so the hard stop allows less once a question has cost 4 cents.
+MAX_OUTPUT_TOKENS = 24_000
 MIN_OUTPUT_TOKENS = 3_000  # enough to think briefly and still fill in the answer form
 
 # --------------------------------------------------------------------------

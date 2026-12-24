@@ -52,6 +52,13 @@ Open the **Actions** tab, click **1. Check setup (free)**, then **Run workflow**
 
 1. On OpenRouter's [Credits page](https://openrouter.ai/settings/credits), make sure **auto top-up is off**, then buy **$15** of credit. The fee makes it $15.83.
 2. Run **2. Practice run** the same way as the check and type `YES`. It answers ten closed questions of every type and shows what each one cost. Expect about $1. It can't go over $2.50.
+3. Show the results page to Claude. The average cost decides what comes next:
+
+| Average per question | What happens next |
+|---|---|
+| Under 9 cents | Claude raises the limits on research, so money that would go unused buys more research. A second practice run is up to you |
+| 9 to 11 cents | Go on to step 6 |
+| Over 11 cents | Switch to setup C, the backup, and practice with that |
 
 Unused credit can't be refunded after 24 hours. That's why you buy it in two parts, and only once the free check passes.
 
@@ -95,6 +102,8 @@ A test run there should succeed with status 204.
 3. Open **Settings > Secrets and variables > Actions** and choose the **Variables** tab.
 4. Click **New repository variable** and add the switch you want from the table below.
 
+**Do this for the Spring 2027 season by Friday, January 22.** Its first question is already open and closes on January 25 at 05:59 UTC, which is late on January 24 in most of the US. The others start opening on January 25.
+
 ## The switches
 
 | Variable | Value | What it does |
@@ -128,6 +137,8 @@ These are estimates for the season plus a MiniBench rehearsal, 395 questions in 
 | C (the backup): GPT-6 Luna researches, GPT-6.2 Sol forecasts | About 8 (5 to 12) | $32 ($20 to $50) |
 
 The amount the bot sends to the AI was measured. How long the AI thinks is an assumption: if it thinks twice as long, D comes to about 12 cents. The practice run shows the real number.
+
+If D comes in under 9 cents, its research limits go up until a question averages 10 to 11 cents. That brings the total to about $45 to $49, and the season budget still keeps it under $50.
 
 What keeps it under $50:
 

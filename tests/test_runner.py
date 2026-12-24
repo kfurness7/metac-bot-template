@@ -15,7 +15,7 @@ from bot.metaculus import Metaculus, PostingIsOff
 from bot.openrouter import OpenRouter
 from bot.runner import LiveRun, TestPost, public_summary
 from bot.settings import Switches
-from tests.pretend import Failure, PretendMetaculus, answer_for, call, thinking
+from tests.pretend import Failure, PretendMetaculus, answer_for, call, flex_busy, thinking
 
 SEASON = str(settings.SEASON_ID)
 SECRETS = {"METACULUS_TOKEN": "pretend-token"}
@@ -99,6 +99,24 @@ async def test_a_second_run_changes_nothing(live):
         report = await new_run().go()
         assert not report.answered and len(metaculus.forecasts) == 1
         assert len(s.openrouter.requests) == paid
+
+
+@pytest.mark.parametrize("busy", [False, True])
+async def test_a_question_that_is_open_for_weeks_is_answered_once(live, busy):
+    """The first Spring 2027 question was open for a month. Most are open for 3 hours."""
+
+    def script(request, number):
+        if busy and request.get("service_tier") == "flex":
+            return flex_busy()
+        return quick_model(request, number)
+
+    async with live(script) as (metaculus, s, new_run):
+        metaculus.add(1, SEASON, opened=240, hours=24 * 31)
+        report = await new_run().go()
+        assert report.answered == [5001] and not report.problems
+        asked = len(s.openrouter.requests)
+        assert not (await new_run().go()).answered
+        assert len(metaculus.forecasts) == 1 and len(s.openrouter.requests) == asked
 
 
 async def test_everything_is_off_by_default(live):

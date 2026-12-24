@@ -481,6 +481,8 @@ def record_of(outcome: Outcome, box: ToolBox, setup: str) -> dict:
         "turns": outcome.turns,
         "tools": outcome.tools,
         "tool_failures": dict(box.failed),
+        "tools_refused": dict(box.refused),
+        "research_ended": outcome.research_ended,
         "checks": outcome.checks,
         "problems": outcome.problems,
         "sources": outcome.sources,

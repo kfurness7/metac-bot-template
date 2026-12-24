@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
-from bot import clock, settings
+from bot import clock, settings, watchdog
 from bot.agent import Forecaster, Outcome, Shared
 from bot.budget import Budget
 from bot.comments import write_comment
@@ -60,6 +60,7 @@ class _Progress:
     checked: bool = False  # made sure an earlier run didn't already answer it
     paid_tries: int = 0
     outcome: Outcome | None = None
+    sent: bool = False  # tried to post it, whether or not that seemed to work
     posted: bool = False
     commented: bool = False
     comment_tries: int = 0
@@ -106,8 +107,18 @@ class LiveRun:
             self.report.problem("This run isn't allowed to post, so it didn't start.", True)
             return self.report
 
+        try:
+            await self._keep_going()
+            await self._look_back()
+            self._sum_up()
+        finally:
+            watchdog.call_off()
+        return self.report
+
+    async def _keep_going(self) -> None:
         failures = 0
         while True:
+            watchdog.limit(watchdog.STUCK_AFTER)
             unfinished = False
             if clock.utc_now() - self._started > settings.MAX_RUN_TIME:
                 self.shared.hurry = True  # a fresh run takes over from here
@@ -128,10 +139,6 @@ class LiveRun:
             if not self._running and not unfinished:
                 break
             await self._pause(30 if failures else settings.POLL_SECONDS)
-
-        await self._look_back()
-        self._sum_up()
-        return self.report
 
     async def _look_back(self) -> None:
         """Did anything close without a forecast from us? The owner has to know."""
@@ -157,6 +164,13 @@ class LiveRun:
             self.report.problem(
                 "OpenRouter no longer offers GPT-6.1 Sol flex at the agreed price, so the bot "
                 "switched itself to the backup setup (C)."
+            )
+        if trouble := self.services.searcher.trouble:
+            self.report.problem(trouble)
+        if self.services.python.broken:
+            self.report.problem(
+                "The locked Python box couldn't be started, so the bot forecast without doing "
+                "calculations. If this keeps coming back, show it to Claude."
             )
         for progress in self._progress.values():
             if progress.posted and not progress.commented:
@@ -359,20 +373,23 @@ class LiveRun:
         question, outcome = progress.question, progress.outcome
         assert outcome is not None and outcome.forecast is not None
         fresh = await self._refresh(question)
-        if fresh is not None and fresh.already_forecast:
+        there = fresh is not None and fresh.already_forecast
+        if there and not progress.sent:
             self.report.notes.append(f"{question.url} already had a forecast. Left it alone.")
             progress.closed = True
             return False
-        if question.time_left() <= timedelta(0) or (fresh is not None and not fresh.is_open):
-            self.report.problem(f"{question.url} closed before its forecast was posted.", True)
-            progress.closed = True
-            return False
-        await self.metaculus.post_forecast(question, outcome.forecast)
-        saved = await self._refresh(question)
-        if saved is not None and not saved.already_forecast and question.time_left() > TOO_LATE:
-            logger.warning("Question %s doesn't show the forecast. Posting again.", question.question_id)
-            await self._sleep(5)
+        if not there:  # otherwise an earlier try did arrive, though it looked like it failed
+            if question.time_left() <= timedelta(0) or (fresh is not None and not fresh.is_open):
+                self.report.problem(f"{question.url} closed before its forecast was posted.", True)
+                progress.closed = True
+                return False
+            progress.sent = True
             await self.metaculus.post_forecast(question, outcome.forecast)
+            saved = await self._refresh(question)
+            if saved is not None and not saved.already_forecast and question.time_left() > TOO_LATE:
+                logger.warning("Question %s doesn't show the forecast. Posting again.", question.question_id)
+                await self._sleep(5)
+                await self.metaculus.post_forecast(question, outcome.forecast)
         progress.posted = True
         self.report.answered.append(question.question_id)
         self.logbook.add(

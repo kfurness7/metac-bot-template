@@ -76,12 +76,12 @@ def test_tests_get_no_keys():
     assert "secrets." not in FILES["tests.yaml"] and "vars." not in FILES["tests.yaml"]
 
 
-def test_only_known_actions_are_used():
+def test_only_githubs_own_actions_are_used():
     text = "\n".join(FILES.values()) + (FOLDER.parent / "actions" / "install" / "action.yaml").read_text()
     used = {re.sub(r"\s.*", "", u) for u in re.findall(r"uses: (.+)", text)}
     assert used == {
         "actions/checkout@v4", "actions/setup-python@v5", "actions/upload-artifact@v4",
-        "actions/download-artifact@v4", "astral-sh/setup-uv@v10.3.0", "./.github/actions/install",
+        "actions/download-artifact@v4", "./.github/actions/install",
     }  # fmt: skip
 
 

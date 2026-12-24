@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install
         with:
-          flags: ""
+          flags: "--group dev"
       - name: Build the locked Python box
         run: docker build --quiet --tag forecast-sandbox sandbox
       - name: Run the tests

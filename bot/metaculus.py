@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,6 +23,13 @@ from bot.question import BINARY, CHOICE, Question, Unsupported, from_library
 logger = logging.getLogger(__name__)
 
 MOST_QUESTIONS = 1000
+LONGEST_CALL = 8 * 60  # seconds, with every page and retry included
+
+
+async def _in_thread(work: Callable[..., Any], *given: Any) -> Any:
+    """Not every request in the client has a time limit, so a frozen one is given up on here."""
+    async with asyncio.timeout(LONGEST_CALL):
+        return await asyncio.to_thread(work, *given)
 
 
 class PostingIsOff(Exception):
@@ -83,7 +91,7 @@ class Metaculus:
             )
 
         found: list[Question] = []
-        for source in await asyncio.to_thread(fetch):
+        for source in await _in_thread(fetch):
             try:
                 found += from_library(source, str(contest))
             except Unsupported as error:
@@ -114,7 +122,7 @@ class Metaculus:
             )
             return found if isinstance(found, list) else [found]
 
-        for source in await asyncio.to_thread(fetch):
+        for source in await _in_thread(fetch):
             for part in from_library(source, question.contest):
                 if part.question_id == question.question_id:
                     return part
@@ -122,12 +130,12 @@ class Metaculus:
 
     async def our_id(self) -> int:
         if self._user_id is None:
-            self._user_id = await asyncio.to_thread(self._client.get_current_user_id)
+            self._user_id = await _in_thread(self._client.get_current_user_id)
         return self._user_id
 
     async def has_our_comment(self, question: Question) -> bool:
         """Whether an earlier run already commented on this question."""
-        comments = await asyncio.to_thread(
+        comments = await _in_thread(
             self._client.get_own_comments, question.post_id, True, await self.our_id(), 100
         )
         line = id_line(question)
@@ -135,7 +143,7 @@ class Metaculus:
 
     async def commented_posts(self, most: int = 1000) -> dict[int, list[str]]:
         """The text of our recent private comments, by post."""
-        comments = await asyncio.to_thread(
+        comments = await _in_thread(
             self._client.get_own_comments, None, True, await self.our_id(), most
         )
         found: dict[int, list[str]] = {}
@@ -153,17 +161,17 @@ class Metaculus:
         number = question.question_id
         if question.kind == BINARY:
             assert forecast.probability is not None
-            await asyncio.to_thread(
+            await _in_thread(
                 self._client.post_binary_question_prediction, number, forecast.probability
             )
         elif question.kind == CHOICE:
             assert forecast.options is not None
-            await asyncio.to_thread(
+            await _in_thread(
                 self._client.post_multiple_choice_question_prediction, number, forecast.options
             )
         else:
             assert forecast.curve is not None
-            await asyncio.to_thread(
+            await _in_thread(
                 self._client.post_numeric_question_prediction, number, forecast.curve
             )
 
@@ -171,7 +179,7 @@ class Metaculus:
         """The private comment the rules require. It has to show the forecast."""
         if not settings.posting_allowed():
             raise PostingIsOff("ALLOW_POSTING isn't on for this run")
-        await asyncio.to_thread(
+        await _in_thread(
             self._client.post_question_comment, question.post_id, text, True, True
         )
 

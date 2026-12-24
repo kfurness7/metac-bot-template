@@ -241,7 +241,9 @@ def read_switches() -> Switches:
                      only. Later rounds stay off, because entering every round would
                      more than double the cost.
     BOT_SETUP        "D" (default) or "C".
-    AI_CREDIT_USD    OpenRouter credit bought in total. Never read as more than $47.
+    AI_CREDIT_USD    Leave it unset. It's the OpenRouter credit planned for the whole
+                     season ($47), not what has been bought so far. A lower number makes
+                     the bot forecast more cheaply from the first question.
     """
     problems: list[str] = []
 

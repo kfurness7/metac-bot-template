@@ -125,7 +125,7 @@ def tool_forms(question: Question) -> dict[str, dict]:
         ),
         PYTHON: _function(
             PYTHON,
-            "Run Python 3 with numpy (np), pandas (pd) and scipy.stats (stats). No internet. "
+            "Run Python 3 with numpy (np), pandas (pd), scipy.stats (stats) and math. No internet. "
             "Nothing carries over between runs. load(name) gives a saved data series, and "
             "changes(series, days) its past moves." + number_help + " Print what you need.",
             {"code": {"type": "string"}},

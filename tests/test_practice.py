@@ -65,6 +65,22 @@ async def test_the_spending_limit_stops_it(stage, tmp_path):
         assert "Not ready" in trial.report()
 
 
+async def test_even_dear_questions_side_by_side_stay_under_the_limit(stage, tmp_path):
+    async with stage(any_question_model) as s:
+        real = s.router._read_reply
+
+        def pricey(lane, body, seconds):
+            body["usage"]["cost"] = 0.07
+            return real(lane, body, seconds)
+
+        s.router._read_reply = pricey
+        trial = PracticeRun(s.router, s.services, Logbook(tmp_path / "l.enc", {}), "D", 1.0)
+        await trial.go()
+        done = [row for row in trial.rows if row.outcome]
+        assert 0.6 < s.router.usage.cost <= 1.0 and 0 < len(done) < 10
+        assert "skipped, to stay under" in trial.report() and not trial.passed
+
+
 async def test_busy_flex_shows_up_in_the_report(stage, tmp_path):
     steady = any_question_model
 

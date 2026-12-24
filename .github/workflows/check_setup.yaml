@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read # to see whether the automatic workflows are switched on
     steps:
       - uses: actions/checkout@v4
         with:

@@ -74,6 +74,12 @@ async def test_bad_code_is_stopped(box, code, says):
 
 
 @needs_docker
+async def test_the_promised_helpers_need_no_import(box):
+    code = "print(math.sqrt(49), np.mean([1, 3]), stats.norm.cdf(0), len(pd.Series([1, 2])))"
+    assert (await box.run(code)).text == "7.0 2.0 0.5 2"
+
+
+@needs_docker
 async def test_the_model_can_build_a_forecast_from_data(stage, questions):
     question = questions["numeric"]
     async with stage(lambda *_: []) as s:
@@ -88,3 +94,19 @@ async def test_the_model_can_build_a_forecast_from_data(stage, questions):
         text = await tools.use("run_python", {"code": code})
         assert text.startswith("1000 ") and "Curve saved. Percentiles" in text, text
         assert len(tools.evidence.saved_curve) == question.cdf_size
+
+
+async def test_a_failed_build_is_tried_again_later(monkeypatch):
+    box, clock, builds = PythonBox(), [1000.0], []
+
+    async def build() -> bool:
+        builds.append(clock[0])
+        return len(builds) > 1
+
+    monkeypatch.setattr(box, "_build", build)
+    monkeypatch.setattr("bot.tools.python_box.time.monotonic", lambda: clock[0])
+    assert not await box.prepare() and box.broken
+    clock[0] += 60
+    assert not await box.prepare() and len(builds) == 1
+    clock[0] += 600
+    assert await box.prepare() and not box.broken

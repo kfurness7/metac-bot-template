@@ -21,7 +21,7 @@ import pandas as pd
 from scipy import stats
 
 __all__ = [
-    "Q", "changes", "load", "mix", "np", "pd", "save_cdf", "save_percentiles",
+    "Q", "changes", "load", "math", "mix", "np", "pd", "save_cdf", "save_percentiles",
     "save_samples", "stats",
 ]  # fmt: skip
 
@@ -169,5 +169,3 @@ def changes(series: pd.Series, days: float, logs: bool = False) -> np.ndarray:
     result = now.to_numpy() - before.to_numpy()
     return result[np.isfinite(result)]
 
-
-assert math  # available to code that forgets to import it

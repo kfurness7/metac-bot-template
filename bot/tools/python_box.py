@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,7 @@ SANDBOX_DIR = Path(__file__).resolve().parents[2] / "sandbox"
 MARK = "@@FORECAST@@"
 RUN_SECONDS = 60
 MAX_OUTPUT_BYTES = 400_000
+TRY_AGAIN_AFTER = 600  # seconds until a failed build is worth another go
 SHOWN_CHARACTERS = 4_000
 
 
@@ -74,15 +76,22 @@ class PythonBox:
         self.image = image
         self._dir = sandbox_dir
         self._ready: bool | None = None
+        self._failed_at = 0.0
         self._lock = asyncio.Lock()
         self._at_once = asyncio.Semaphore(3)
 
     async def prepare(self) -> bool:
         """Build the container once. Returns False if it can't be used."""
         async with self._lock:
-            if self._ready is None:
+            waited = time.monotonic() - self._failed_at > TRY_AGAIN_AFTER
+            if self._ready is None or (not self._ready and waited):
                 self._ready = await self._build()
+                self._failed_at = time.monotonic()
             return self._ready
+
+    @property
+    def broken(self) -> bool:
+        return self._ready is False
 
     async def _build(self) -> bool:
         if shutil.which("docker") is None:

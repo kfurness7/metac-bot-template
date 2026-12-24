@@ -221,10 +221,14 @@ class MarketTool:
     @staticmethod
     def _kalshi_market(body: dict) -> Market:
         event = body.get("event") or {}
-        outcomes, closes = [], ""
-        for market in event.get("markets") or body.get("markets") or []:
-            if str(market.get("status")).lower() not in {"active", "open"}:
-                continue
+        markets = [
+            market
+            for market in event.get("markets") or body.get("markets") or []
+            if str(market.get("status")).lower() in {"active", "open"}
+        ]
+        days = sorted({_day(market.get("close_time")) for market in markets} - {""})
+        outcomes = []
+        for market in markets:
             bid = _number(market.get("yes_bid_dollars"))
             ask = _number(market.get("yes_ask_dollars"))
             last = _number(market.get("last_price_dollars"))
@@ -234,10 +238,12 @@ class MarketTool:
                 price = (bid + ask) / 2
             elif last and volume > 0:
                 price, note = last, "last trade, wide spread"
-            closes = closes or _day(market.get("close_time"))
+            if len(days) > 1:  # outcomes like "before March" and "before June" close apart
+                note = ", ".join(p for p in (note, f"closes {_day(market.get('close_time'))}") if p)
             name = market.get("yes_sub_title") or market.get("ticker") or "Yes"
             outcomes.append(Outcome(str(name)[:90], price, note))
         title = f"{event.get('title') or ''} {event.get('sub_title') or ''}".strip()
+        closes = days[0] if len(days) == 1 else "on different dates" if days else ""
         return Market("Kalshi", title[:160], closes, outcomes)
 
     # ------------------------------------------------------------------

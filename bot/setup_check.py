@@ -18,6 +18,7 @@ from bot.settings import Switches
 from bot.toolbox import Services
 
 OK, LOOK, FIX = "OK", "Worth a look", "**Fix this**"
+AUTOMATIC = ("run_bot_on_tournament.yaml", "review_bot.yaml")  # these start by themselves
 
 BREAK_OUT = """
 import os, socket
@@ -73,6 +74,7 @@ class SetupCheck:
             ("Prediction markets", self._markets),
             ("Locked Python box", self._box),
             ("Alerts (GitHub Issues)", self._issues),
+            ("Automatic runs", self._workflows),
             ("Contest switches", self._switches),
         ]
 
@@ -175,6 +177,19 @@ class SetupCheck:
         if info.get("has_issues"):
             return Line(name, OK, "Issues are on, so alerts will reach you by email")
         return Line(name, FIX, "Issues are off. Turn them on under Settings > General > Features.")
+
+    async def _workflows(self) -> Line:
+        """GitHub switches timed workflows off in every fork until the owner turns them on."""
+        name = "Automatic runs"
+        if not os.getenv("GITHUB_REPOSITORY") or not os.getenv("GITHUB_TOKEN"):
+            return Line(name, LOOK, "Can only be checked on GitHub")
+        found = await asyncio.to_thread(github.call, "GET", "/actions/workflows?per_page=100")
+        ours = {w["path"].rsplit("/", 1)[-1]: w for w in found["workflows"]}
+        off = [ours[file]["name"] for file in AUTOMATIC if ours[file]["state"] != "active"]
+        if off:
+            return Line(name, FIX, f"Switched off: {' and '.join(off)}. Open the Actions tab, click "
+                        "the name on the left and press Enable workflow.")  # fmt: skip
+        return Line(name, OK, "Forecasting and the weekly review can start by themselves")
 
     async def _switches(self) -> Line:
         on = []

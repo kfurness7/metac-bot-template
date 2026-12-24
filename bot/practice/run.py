@@ -110,35 +110,58 @@ class PracticeRun:
         questions = load_questions()
         self.rows = [Row(question) for question in questions[: only or len(questions)]]
         self.shared = Shared(router)
+        self._running = 0
+        self._change = asyncio.Condition()
 
     async def go(self) -> None:
         await self.services.python.prepare()
-        slots = asyncio.Semaphore(AT_ONCE)
+        await asyncio.gather(*(self._one(row) for row in self.rows))
 
-        async def one(row: Row) -> None:
-            async with slots:
-                if self.router.usage.cost >= self.spending_limit:
-                    row.problem = "skipped, because the practice run hit its spending limit"
-                    return
-                box = ToolBox(row.question, self.services)
-                plan = make_plan(SEASON_ALLOWANCE, self.setup)
-                try:
-                    row.outcome = await Forecaster(row.question, self.shared, box, plan).run()
-                except (OutOfCredit, BadKey) as error:
-                    row.problem = f"OpenRouter refused: {error}"
-                    return
-                except Exception as error:
-                    logger.exception("Practice question %s broke", row.question.question_id)
-                    row.problem = f"the bot broke ({type(error).__name__})"
-                    return
-                self.logbook.add(record_of(row.outcome, box, self.setup))
-                if row.outcome.forecast is None:
-                    row.problem = "; ".join(row.outcome.problems[-2:]) or "no answer"
-                else:
-                    row.problem = problem_with(row.question, row.outcome.forecast) or ""
-                logger.info("Practice question %s done", row.question.question_id)
+    async def _one(self, row: Row) -> None:
+        if not await self._may_start():
+            row.problem = "skipped, to stay under the practice run's spending limit"
+            return
+        try:
+            await self._answer(row)
+        finally:
+            async with self._change:
+                self._running -= 1
+                self._change.notify_all()
 
-        await asyncio.gather(*(one(row) for row in self.rows))
+    async def _may_start(self) -> bool:
+        """Wait for a free place. Start only if the dearest possible question would still fit."""
+
+        def fits() -> bool:
+            most = (self._running + 1) * settings.MOST_ONE_QUESTION_CAN_COST
+            return self.router.usage.cost + most <= self.spending_limit
+
+        async with self._change:
+            await self._change.wait_for(
+                lambda: self._running == 0 or (self._running < AT_ONCE and fits())
+            )
+            if not fits():
+                return False
+            self._running += 1
+            return True
+
+    async def _answer(self, row: Row) -> None:
+        box = ToolBox(row.question, self.services)
+        plan = make_plan(SEASON_ALLOWANCE, self.setup)
+        try:
+            row.outcome = await Forecaster(row.question, self.shared, box, plan).run()
+        except (OutOfCredit, BadKey) as error:
+            row.problem = f"OpenRouter refused: {error}"
+            return
+        except Exception as error:
+            logger.exception("Practice question %s broke", row.question.question_id)
+            row.problem = f"the bot broke ({type(error).__name__})"
+            return
+        self.logbook.add(record_of(row.outcome, box, self.setup))
+        if row.outcome.forecast is None:
+            row.problem = "; ".join(row.outcome.problems[-2:]) or "no answer"
+        else:
+            row.problem = problem_with(row.question, row.outcome.forecast) or ""
+        logger.info("Practice question %s done", row.question.question_id)
 
     # ------------------------------------------------------------------
 

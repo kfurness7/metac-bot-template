@@ -172,6 +172,7 @@ class PretendMetaculus:
         self.comments: list[dict] = []
         self.fail_next: dict[str, int] = {}  # path piece -> how many times to fail
         self.drop_forecasts = 0  # accept this many forecasts without saving them
+        self.save_but_fail = 0  # save this many forecasts, then answer with an error
         self.gets = 0
 
     def add(self, number: int, contest: str | int, kind: str = "binary", hours: float = 3.0,
@@ -273,6 +274,9 @@ class PretendMetaculus:
                     record = {"start_time": datetime.now(timezone.utc).timestamp(),
                               "end_time": None, "forecast_values": [0.5, 0.5]}  # fmt: skip
                     post["question"]["my_forecasts"] = {"history": [record], "latest": record}
+        if self.save_but_fail > 0:
+            self.save_but_fail -= 1
+            return web.json_response({"detail": "Server error"}, status=500)
         return web.json_response([], status=201)
 
     async def _comment(self, request: web.Request) -> web.Response:
@@ -392,9 +396,10 @@ class PretendBox:
 
     def __init__(self) -> None:
         self.runs: list[tuple[str, dict]] = []
+        self.broken = False
 
     async def prepare(self) -> bool:
-        return True
+        return not self.broken
 
     async def run(self, code: str, question: dict | None = None, data_dir=None,
                   seconds: float = 60) -> BoxResult:  # fmt: skip

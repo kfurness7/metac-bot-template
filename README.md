@@ -1,246 +1,165 @@
-# Simple Metaculus forecasting bot
-This repository contains a simple bot meant to get you started with creating your own bot for the AI Forecasting Tournament. Go to https://www.metaculus.com/futureeval/participate/ for more info and tournament rules (and then go to the  "Getting Started" section of our [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page).
+# A forecasting bot for Metaculus FutureEval
 
-**Brand new to this?** You can get a working bot running in about 5 minutes without writing a single line of code — just fork this repo, paste two API keys into GitHub, and click "Run workflow". See **[Quick start](#quick-start--fork-and-use-github-actions)** below.
+This bot enters Metaculus's [FutureEval](https://www.metaculus.com/futureeval/) forecasting contests by itself. It looks for new questions every 15 minutes, researches each one, and posts a forecast with its reasoning. It runs for free on GitHub. The AI is the only thing that costs money, and that's capped at $50 a season.
 
-In this project are 2 files:
-- **main.py**: Our recommended template option that uses the [forecasting-tools](https://github.com/Metaculus/forecasting-tools) package to handle a lot of stuff in the background for you (such as API calls). We will update the package, thus allowing you to gain new features with minimal changes to your code.
-- **main_with_no_framework.py**: A copy of main.py but implemented with minimal dependencies. Useful if you want a more custom approach.
+**It's off until you switch it on.** It forecasts in a contest only after you do step 8 below. Practice runs and test posts only start when you type YES.
 
-> **Want a stronger starting point than this template?** This repo is deliberately simple. Several community bots that have out-performed it in past tournaments are open source, and you can fork one of those instead. See the **[Open Source Bots](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#open-source-bots)** section of the resources page — each entry links to the bot's repo and shows where it placed. The setup below (API keys, GitHub Actions) largely carries over since most of them are built on this template or the same `forecasting-tools` package.
+## What happens to each question
 
+1. **Research.** The bot reads the question, opens the page named as its official source, and looks up the numbers and any matching prediction-market prices. An AI agent then decides what else to search for, read or calculate.
+2. **Forecast.** The same agent writes its reasoning and its forecast.
+3. **Checks.** Code looks for the classic mistakes: treating an open question as already decided, wrong units or dates, and being far too sure. If something looks off, the agent has to fix it or explain it.
+4. **Post.** The forecast goes to Metaculus with a private comment that explains it.
+5. **Learn.** Once a week you get a one-page review of the questions that have resolved.
 
-Join the conversation about bot creation, get support, and follow updates on the [Metaculus Discord](https://discord.com/invite/NJgCC2nDfh) 'build a forecasting bot' channel.
+## Setting it up
 
-## 30min Video Tutorial
-This tutorial shows you how to set up our template bot so you can start forecasting in the tournament.
+Do these in order. Before step 8, only the credit in step 2, the practice run and the test post cost anything.
 
-[![Watch the tutorial](https://cdn.loom.com/sessions/thumbnails/fc3c1a643b984a15b510647d8f760685-42b452e1ab7d2afa-full-play.gif)](https://www.loom.com/share/fc3c1a643b984a15b510647d8f760685?sid=29b502e0-cf64-421e-82c0-3a78451159ed)
+### 1. Switch on GitHub's side
 
-If you run into trouble, reach out to support@metaculus.com
+1. In this repo, open **Settings**. Under **General**, scroll to **Features** and tick **Issues**. That's how the bot reaches you: it opens an issue, and GitHub emails it to you.
+2. Open the **Actions** tab and click **I understand my workflows, go ahead and enable them**.
+3. On the same tab, click **4. Forecast in contests** on the left. If you see an **Enable workflow** button, press it. Do the same for **5. Weekly review**. Both do nothing until step 8.
 
+### 2. Make three accounts
 
-## Quick start -> Fork and use Github Actions
-The easiest way to use this repo is to fork it, paste in two API keys, and click "Run workflow". After that, the bot will keep forecasting on new questions automatically every 20 minutes — no local setup needed.
+| Where | What to do | You get |
+|---|---|---|
+| [Metaculus](https://www.metaculus.com/accounts/settings/bots/) | Sign up, open **My Forecasting Bots** and click **Create Bot** | The bot's token |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Create a key with a **credit limit of $47 that never resets**. On the [Credits page](https://openrouter.ai/settings/credits), make sure **auto top-up is off** and buy **$15** | An API key |
+| [Exa](https://dashboard.exa.ai) | Sign up. It has free credit every month and doesn't need a card | An API key |
 
-1) **Fork the repository**: go to the [repository](https://github.com/Metaculus/metac-bot-template) and click **Fork** in the top right.
-2) **Add your two API keys as repository secrets**: in your fork, go to `Settings → Secrets and variables → Actions → New repository secret`. Add these two (names must match exactly, all caps):
-   - **`METACULUS_TOKEN`** — create one at https://www.metaculus.com/futureeval/participate/ (see the [resources page](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#creating-your-bot-account-and-metaculus-token) if you get stuck).
-   - **`OPENROUTER_API_KEY`** — make your own key on [OpenRouter](https://openrouter.ai/). Metaculus supports non-commercial bots with a proven track record (e.g. a top 5% MiniBench ranking) with LLM credit grants each season via [this form](https://forms.gle/aQdYMq9Pisrf1v7d8) (while budget remains). You can also use `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY`, `ASKNEWS_SECRET`, etc. — these all work out of the box if you set them.
-3) **Enable Actions**: click the `Actions` tab, then click `I understand my workflows, go ahead and enable them`.
-4) **Run the test workflow to confirm everything works**: go to `Actions → Test Bot → Run workflow → Run workflow` (green button). This forecasts on whatever's currently open in the [bot-testing-area tournament](https://www.metaculus.com/tournament/bot-testing-area/) so you can verify your setup posts forecasts to Metaculus end-to-end. Once the run finishes (~3–5 min), [switch to your bot account](#seeing-your-bots-forecasts) on Metaculus to check that the forecasts landed. They won't show up on your human account.
-5) **You're done! (and participation form)**: The `Forecast on new AI tournament questions` workflow is already enabled and will run every 20 minutes, picking up any new tournament questions and skipping ones it has already forecast on. Before you start submitting forecasts, all participants are required to fill out the first section of our [participation](https://forms.gle/aQdYMq9Pisrf1v7d8) form each season. There are only 3 required questions, so it should be pretty quick. This form is used to help us learn about the demographics and motivations of our community in FutureEval, amplify individual projects/research, and also to collect applications for LLM credits.
+Why $47? OpenRouter adds a 5.5% fee, so $47 of credit costs $49.59. Buy the other $32 before the season starts. Unused credit can't be refunded after 24 hours, so there's no reason to buy it all at once.
 
-To pause your bot, go to `Actions → Forecast on new AI tournament questions → ... (top right) → Disable workflow`.
+### 3. Save the keys
 
-### Seeing your bot's forecasts
-Your bot's forecasts belong to the bot account, so they won't show up under your own predictions. To see them:
-1. Log in to Metaculus with your human account.
-2. Click your username (top right) and go to `Settings → My Forecasting Bots`.
-3. Click `Switch to bot account` next to your bot.
-4. Open a question your bot forecasted on. The end of each run's log (in GitHub Actions or your terminal) links to every question it forecasted. The bot's forecast is on the graph, and its reasoning is in the `Private` comments tab.
+Open **Settings > Secrets and variables > Actions**. On the **Secrets** tab, click **New repository secret** and add these three. The names have to match exactly.
 
-See the [resources page](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#how-to-view-your-bots-comments-and-forecasts) for more details.
+| Name | Secret |
+|---|---|
+| `METACULUS_TOKEN` | The bot's token from Metaculus |
+| `OPENROUTER_API_KEY` | The OpenRouter key |
+| `EXA_API_KEY` | The Exa key |
 
-### Testing your changes against the GitHub Actions workflow
-You can run any workflow against any branch — no need to merge to `main` first, and no need to fork if you have push access to this repo.
+Never put a key anywhere else. This repo is public.
 
-1. Push your branch to GitHub: `git push origin <your-branch>`.
-2. In the repo's Actions tab, pick the workflow you want to run (e.g. `Test Bot`) and click **Run workflow** (top right).
-3. Use the **"Use workflow from"** dropdown to select your branch instead of `main`, then click the green **Run workflow** button.
+### 4. Check the setup (free)
 
-The runner checks out your branch and uses the repo's existing secrets — those are scoped to the repo, not the branch, so they work for any branch in the same repo. This works for all three workflows.
+Open the **Actions** tab, click **1. Check setup (free)**, then **Run workflow** and the green **Run workflow** button. After a few minutes, click the run to see a table of what works and what to fix.
 
-## API Keys
-Instructions for getting your METACULUS_TOKEN, OPENROUTER_API_KEY, or optional search provider API keys (AskNews, Exa, Perplexity, etc) are listed on the "Getting Started" section of the [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page.
+### 5. Practice run (posts nothing)
 
-## Changing the Github automation
-To run a different script under the same workflows, edit the `uv run python main.py` line in the appropriate file under `.github/workflows/` and replace `main.py` with your script. The workflows that exist:
-- `test_bot.yaml` — manual-trigger smoke test against the bot-testing-area tournament.
-- `run_bot_on_tournament.yaml` — every 20 min on the live AIB tournament + MiniBench.
-- `run_bot_on_metaculus_cup.yaml` — every 2 days on the Metaculus Cup.
+Run **2. Practice run** the same way and type `YES`. It answers ten closed questions of every type and shows what each one cost. Expect it to cost about $1. It can't go over $2.50.
 
-**To run `main_with_no_framework.py` via GitHub Actions instead of `main.py`:** open the workflow file you want and change `uv run python main.py` to `uv run python main_with_no_framework.py`. That's the only change required.
+### 6. Test post
 
-## Editing in GitHub UI
-Remember that you can edit a bot non locally by clicking on a file in Github, and then clicking the 'Edit this file' button. Whether you develop locally or not, when making edits, attempt to do things that you think others have not tried, as this will help further innovation in the field more than doing something that has already been done. Feel free to ask about what has or has not been tried in the Discord, see [other bot's self-descriptions](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#what-are-other-bots-doing), or read bot's [open source code](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#open-source-bots). Remember you don't have to build on this template at all — forking one of the higher-ranked [open source bots](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#open-source-bots) is a perfectly good way to start.
+Run **3. Test post** and type `YES`. It posts one forecast in Metaculus's testing area, which isn't scored, for about 10 cents. That proves posting works.
 
-## Run/Edit the bot locally
-Local development is optional — most new users can run the bot entirely from GitHub Actions (see [Quick start](#quick-start--fork-and-use-github-actions)). Set up locally only if you want faster iteration on your prompts/code.
+### 7. Set up the timer
 
-### 1. Clone the repository
-```bash
-git clone https://github.com/Metaculus/metac-bot-template.git
-cd metac-bot-template
+GitHub's own timer skips many of its runs, so a free outside timer starts the bot.
+
+**First, make a token for it on GitHub.** Click your profile picture, then **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**.
+
+- Expiration: a date after the season ends, such as June 30, 2027
+- Repository access: **Only select repositories**, then this repo
+- Repository permissions: **Actions**, set to **Read and write**, and nothing else
+
+**Then create a job on [cron-job.org](https://cron-job.org).** This is the address it should call:
+
 ```
-If you've already forked the repo, replace the URL with your fork's URL (copy it from your fork's page in the browser).
-
-### 2. Install uv
-This project uses [uv](https://docs.astral.sh/uv/) to manage Python and dependencies. Install it with uv's [install docs](https://docs.astral.sh/uv/getting-started/installation/) (works on macOS, Linux, and Windows).
-
-Confirm it is on your `PATH`:
-```bash
-uv --version
+https://api.github.com/repos/kfurness7/metac-bot-template/actions/workflows/run_bot_on_tournament.yaml/dispatches
 ```
 
-You don't need to install Python separately: if you don't have Python 3.11, 3.12 or 3.13, uv downloads one in the next step. Python 3.14 isn't supported yet because `forecasting-tools` relies on `nest_asyncio`, which breaks on 3.14.
+These are the other settings. The labels there may differ a little.
 
-### 3. Install dependencies
-From inside the cloned repository:
-```bash
-uv sync
-```
-This creates a virtualenv in `.venv` inside the project, so most editors pick it up automatically.
+| Setting | What to enter |
+|---|---|
+| Schedule | Every 15 minutes |
+| Request method | `POST` |
+| Request body | `{"ref":"main"}` |
+| Header `Authorization` | `Bearer`, a space, then the token |
+| Header `Accept` | `application/vnd.github+json` |
+| Notify me when it fails | On |
 
-### 4. Set your API keys
-Copy the template and fill in your real keys:
-```bash
-cp .env.template .env
-```
-Then open `.env` in any text editor and replace each `REPLACE_ME` with your real key. At minimum you need `METACULUS_TOKEN` and one LLM key (`OPENROUTER_API_KEY` is recommended). See the comments inside `.env.template` for where to get each one.
+A test run there should succeed with status 204.
 
-### 5. Run the bot
-**First run — smoke-test against the [bot-testing-area tournament](https://www.metaculus.com/tournament/bot-testing-area/):**
-```bash
-uv run python main.py --mode test_questions
-```
-You'll see a one-line startup banner, forecasting progress logs, then a `🎉 Bot submitted N forecast(s)` banner with direct links to each forecast on Metaculus. To see the bot's forecast on those pages, [switch to your bot account](#seeing-your-bots-forecasts).
+### 8. Enter a contest
 
-**Forecast on live AIB tournament + MiniBench:**
-```bash
-uv run python main.py --mode tournament
-```
+1. Fill in the first section of Metaculus's [participation form](https://forms.gle/aQdYMq9Pisrf1v7d8). It's required every season.
+2. Open **Settings > Secrets and variables > Actions** and choose the **Variables** tab.
+3. Click **New repository variable** and add the switch you want from the table below.
 
-**Forecast on the Metaculus Cup:**
-```bash
-uv run python main.py --mode metaculus_cup
-```
+## The switches
 
-**Run the no-framework reference implementation instead:**
-```bash
-uv run python main_with_no_framework.py
-```
-This file has no `--mode` flag; it's controlled by the constants at the top of the file (`SUBMIT_PREDICTION`, `USE_EXAMPLE_QUESTIONS`, `TOURNAMENT_ID`, etc.). Flip `USE_EXAMPLE_QUESTIONS = True` to point it at the bot-testing-area tournament instead of the live AIB.
+| Variable | Value | What it does |
+|---|---|---|
+| `ENTER_SEASON` | `on` | Enters the main season |
+| `ENTER_MINIBENCH` | The Monday a round starts, like `2027-01-11` | Enters that MiniBench round only. The next round needs its own date |
+| `BOT_SETUP` | `D` or `C` | Leave it out for D. C is the backup setup |
 
-To stop publishing forecasts (dry-run mode):
-- `main.py`: set `publish_reports_to_metaculus=False` in the `SpringTemplateBot2027(...)` constructor near the bottom.
-- `main_with_no_framework.py`: set `SUBMIT_PREDICTION = False` at the top.
+To stop the bot, delete the variable or change it to `off`. A run that's already going finishes first. To stop it at once, open that run on the **Actions** tab and click **Cancel workflow**.
 
-## Reviewing how your bot did
+There's also `AI_CREDIT_USD`. Leave it out. It's the credit planned for the whole season, not what you've bought so far.
 
-Once your questions start resolving, the community-member-maintained optional
-[bot-review](https://github.com/LouisP96/metaculus-bot-review) integration scores them and
-helps to diagnose any reasoning errors.
+## The buttons on the Actions tab
 
-```bash
-uv run --group integrations bot-review review --resolved-since 30
-```
+| Workflow | Cost | Posts? |
+|---|---|---|
+| **1. Check setup** | Free | No |
+| **2. Practice run** | About $1, never over $2.50 | No |
+| **3. Test post** | About 10 cents | One unscored forecast |
+| **4. Forecast in contests** | See below. Free while the switches are off | Yes, in contests you switched on |
+| **5. Weekly review** | Free by hand. 5 to 10 cents when it runs by itself on Mondays | No |
 
-A weekly workflow and a Claude Code skill come with it. See the
-[integrations README](integrations/README.md#bot-review).
+## What it costs
 
-## Example usage of /news and /deepnews:
-If you are using AskNews, here is some useful example code.
-```python
-from asknews_sdk import AsyncAskNewsSDK
-import asyncio
+These are estimates for the season plus a MiniBench rehearsal, 395 questions in all, with OpenRouter's fee included.
 
-"""
-More information available here:
-https://docs.asknews.app/en/news
-https://docs.asknews.app/en/deepnews
+| Setup | Cents per question | Total |
+|---|---|---|
+| **D on the half-price tier** (the main setup): GPT-6.1 Sol does everything | About 7 (4 to 12) | $29 ($18 to $47) |
+| D at the normal price | About 14 (9 to 23) | $57 ($36 to $95) |
+| C (the backup): GPT-6 Luna researches, GPT-6.2 Sol forecasts | About 8 (5 to 12) | $32 ($20 to $50) |
 
-Installation:
-pip install asknews
-"""
+The amount the bot sends to the AI was measured. How long the AI thinks is an assumption: if it thinks twice as long, D comes to about 12 cents. The practice run shows the real number.
 
-client_id = ""
-client_secret = ""
+What keeps it under $50:
 
-ask = AsyncAskNewsSDK(
-    client_id=client_id,
-    client_secret=client_secret,
-    scopes=["chat", "news", "stories", "analytics"],
-)
+- The key's $47 limit and the prepaid credit. Nothing in this code can get past those.
+- Every request says the highest price it will accept.
+- Each question has a cap on cost, searches and other steps.
+- If money runs short, the bot switches to cheaper ways of working. It doesn't skip questions.
+- Practice runs and test posts refuse to start once $12 is spent.
 
-# /news endpoint example
-async def search_news(query):
+## If something goes wrong
 
-  hot_response = await ask.news.search_news(
-      query=query, # your natural language query
-      n_articles=5, # control the number of articles to include in the context
-      return_type="both",
-      strategy="latest news" # enforces looking at the latest news only
-  )
+The bot opens an issue called **The forecasting bot needs a look** and says what to do. These are the most likely ones:
 
-  print(hot_response.as_string)
+| It says | What to do |
+|---|---|
+| The outside timer has gone quiet | Check the job on cron-job.org. Error 401 means the GitHub token expired: make a new one and paste it in |
+| The credit or spending limit has run out | If you've only bought the first $15 of credit, buy the other $32. Otherwise the $50 is used up |
+| OpenRouter doesn't accept the key | Make a new key and update the `OPENROUTER_API_KEY` secret |
+| The free search credit is used up | Nothing breaks. A free [Tavily](https://tavily.com) key, saved as the secret `TAVILY_API_KEY`, fills the gap |
+| OpenRouter no longer offers the half-price tier | Nothing. The bot has already moved to setup C |
+| Missed: a question closed without a forecast | A closed question can't be recovered. If it happens more than once, ask Claude to look into it |
 
-  # get context from the "historical" database that contains a news archive going back to 2023
-  historical_response = await ask.news.search_news(
-      query=query,
-      n_articles=10,
-      return_type="both",
-      strategy="news knowledge" # looks for relevant news within the past 60 days
-  )
+For anything else, show the issue to Claude.
 
-  print(historical_response.as_string)
+**Don't press "Sync fork" and then "Discard commits" on this repo's front page.** That would replace the bot with the starter version.
 
-# /deepnews endpoint example:
-async def deep_research(
-    query, sources, model, search_depth=2, max_depth=2
-):
+## For programmers
 
-    response = await ask.chat.get_deep_news(
-        messages=[{"role": "user", "content": query}],
-        search_depth=search_depth,
-        max_depth=max_depth,
-        sources=sources,
-        stream=False,
-        return_sources=False,
-        model=model,
-        inline_citations="numbered"
-    )
+- [CLAUDE.md](CLAUDE.md) has the goal, the rules, the decisions with their reasons, and a map of the code.
+- [docs/agentic_bot_spec.md](docs/agentic_bot_spec.md) is Metaculus's spec for this kind of bot.
+- Tests need no keys and spend nothing: `uv sync --group dev`, `docker build -t forecast-sandbox sandbox`, then `uv run --no-sync pytest -q`.
+- The Python the AI writes runs in a container with no internet, no keys, a read-only disk and tight limits. See [bot/tools/python_box.py](bot/tools/python_box.py).
+- Each forecast is logged with its research, reasoning and cost. The logs are encrypted, because this repo is public.
 
-    print(response)
+## Credits
 
+Built on Metaculus's [starter bot](https://github.com/Metaculus/metac-bot-template) and [forecasting-tools](https://github.com/Metaculus/forecasting-tools), with weekly scores from [metaculus-bot-review](https://github.com/LouisP96/metaculus-bot-review). Several lessons, such as which prediction-market prices to trust, come from No-Stream's MIT-licensed [nostreambot](https://github.com/No-Stream/nostreambot-metaculus-bot). `main_with_no_framework.py` and `integrations/` came with the starter and aren't used here.
 
-if __name__ == "__main__":
-    query = "What is the TAM of the global market for electric vehicles in 2025? With your final report, please report the TAM in USD using the tags <TAM> ... </TAM>"
-
-    sources = ["asknews"]
-    model = "deepseek-basic"
-    search_depth = 2
-    max_depth = 2
-    asyncio.run(
-        deep_research(
-            query, sources, model, search_depth, max_depth
-        )
-    )
-
-    asyncio.run(search_news(query))
-```
-
-Some tips for DeepNews:
-
-You will get tags in your response, including:
-
-<think> </think>
-<asknews_search> </asknews_search>
-<final_response> </final_response>
-
-These tags are likely useful for extracting the pieces that you need for your pipeline. For example, if you don't want to include all the thinking/searching, you could just extract <final_response> </final_response>
-
-
-## Integrations
-
-The **[integrations/](integrations/)** folder contains example scripts that integrate third-party tools with the bot template:
-- **[LightningRod SDK](integrations/README.md#lightningrod-sdk)**: generates forecasting questions from news, to benchmark or train on.
-- **[Bot Review](integrations/README.md#bot-review)**: scores your bot's resolved forecasts and shows its reasoning.
-- **[Keenable](integrations/README.md#keenable)**: web search researcher that works without an API key.
-
-See the [integrations README](integrations/README.md) for setup and how to add your own.
-
-## Ideas for bot improvements
-You can find some ideas of what you can do to improve this template by taking a look at what other bots have done [here](https://www.metaculus.com/notebooks/43497/what-are-other-bots-doing/). You can also look at research done by Metaculus and the field in the [research section](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#research-reports-and-overview-of-the-field) of the bot resources page. Asking an LLM to read through everything and give ideas may be a decent place to start. Please try to do something new, or something that is a spinoff (or better implementation) of what others have done. We don't want to test the same idea multiple times.
-
-If you want to build an agentic bot (one that gets tools and decides its own research), see [docs/agentic_bot_spec.md](docs/agentic_bot_spec.md) for a suggested spec based on the agentic bots Metaculus runs.
+[MIT license](LICENSE)

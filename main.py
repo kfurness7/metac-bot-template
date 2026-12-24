@@ -23,14 +23,15 @@ import os
 import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import aiohttp
 
-from bot import github, settings
+from bot import github, settings, watchdog
 from bot.logbook import Logbook
 from bot.metaculus import Metaculus
 from bot.openrouter import OpenRouter
@@ -192,6 +193,18 @@ async def review(spend: bool) -> bool:
     return True
 
 
+async def finish(job: Awaitable[bool]) -> bool:
+    """
+    Do the job, then leave. Python waits for every thread before it ends, so one stuck on a
+    strange page would keep the run alive, and new runs would wait behind it.
+    """
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(32))
+    try:
+        return await job
+    finally:
+        watchdog.limit(watchdog.LAST_STEPS)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="The forecasting bot")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -223,7 +236,7 @@ def main() -> None:
     else:
         job = review(not given.no_ai)
     try:
-        good = asyncio.run(job)
+        good = asyncio.run(finish(job))
     except CantStart as reason:
         write_out(f"## Didn't start\n\n{reason}\n", [str(reason)])
         good = False

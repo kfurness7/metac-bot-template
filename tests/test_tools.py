@@ -88,7 +88,7 @@ async def test_spent_search_credit_is_noticed_and_not_retried(stage):
             with pytest.raises(SearchError, match="used up|isn't set up"):
                 await s.services.searcher.search("storm")
         assert len(s.exa.requests) == 1
-        assert not s.services.searcher.available
+        assert "credit is used up" in s.services.searcher.trouble
 
 
 async def test_tools_have_limits_and_never_raise(stage, questions):

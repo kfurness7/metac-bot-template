@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 
@@ -296,3 +297,34 @@ async def test_every_type_can_be_posted(live, questions):
         assert len(by_number[5003]["continuous_cdf"]) == 201
         assert len(by_number[5004]["continuous_cdf"]) == 12
         assert len(by_number[5005]["continuous_cdf"]) == 201
+
+
+async def test_the_owner_hears_when_search_or_python_stops_working(live):
+    async with live() as (metaculus, s, new_run):
+        s.exa.status = 402
+        s.box.broken = True
+        metaculus.add(1, SEASON)
+        report = await new_run().go()
+        assert len(report.answered) == 1  # the forecast still goes out
+        told = " ".join(report.problems)
+        assert "free search credit is used up" in told and "Python box couldn't be started" in told
+        assert not report.serious
+
+
+async def test_a_forecast_that_arrived_despite_an_error_still_gets_its_comment(live):
+    async with live() as (metaculus, s, new_run):
+        metaculus.add(1, SEASON)
+        metaculus.save_but_fail = 4  # every try the client makes
+        report = await new_run().go()
+        assert report.answered == [5001] and not report.problems
+        assert len(metaculus.comments) == 1 and len(s.openrouter.requests) == 1
+
+
+async def test_a_request_that_freezes_costs_minutes_not_the_question(live, monkeypatch):
+    async with live() as (metaculus, s, new_run):
+        metaculus.add(1, SEASON)
+        run = new_run()
+        monkeypatch.setattr("bot.metaculus.LONGEST_CALL", 0.3)
+        monkeypatch.setattr(run.metaculus._client, "get_current_user_id", lambda: threading.Event().wait(3))
+        report = await run.go()
+        assert report.answered == [5001] and len(metaculus.comments) == 1

@@ -69,12 +69,25 @@ class Searcher:
         self._exa_url = exa_url.rstrip("/")
         self._tavily_url = tavily_url.rstrip("/")
         self._exa_spent = False
+        self._exa_problem = ""
         self._at_once = asyncio.Semaphore(4)
         self.usage = SearchUsage()
 
     @property
-    def available(self) -> bool:
-        return bool((self._exa_key and not self._exa_spent) or self._tavily_key)
+    def trouble(self) -> str | None:
+        """What the owner should know, or None if search is fine."""
+        if not self._exa_spent or self._tavily_key:
+            return None
+        if "accepted" in self._exa_problem:
+            return (
+                "Exa doesn't accept the EXA_API_KEY secret, so forecasts go out without web "
+                "search. Copy the key from exa.ai again and update the secret."
+            )
+        return (
+            "Exa's free search credit is used up, so forecasts go out without web search until it "
+            "refills next month. A free Tavily key, saved as the TAVILY_API_KEY secret, fills the "
+            "gap."
+        )
 
     async def search(
         self,
@@ -97,7 +110,7 @@ class Searcher:
                 return await self._exa(query, days_back, site, as_of)
             except SearchSpent as error:
                 self._exa_spent = True
-                problem = str(error)
+                problem = self._exa_problem = str(error)
             except SearchError as error:
                 problem = str(error)
             self.usage.problems[f"Exa: {problem}"] += 1

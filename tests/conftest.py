@@ -41,6 +41,12 @@ def no_real_keys(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_watchdog(monkeypatch):
+    """The real one would end the whole test run."""
+    monkeypatch.setattr("bot.watchdog.limit", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_yahoo(monkeypatch):
     """The Yahoo package goes to the internet by itself, so it gets a stand-in."""
 

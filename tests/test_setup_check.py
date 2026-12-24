@@ -61,6 +61,18 @@ async def test_a_leaky_box_must_be_fixed(checked):
     assert lines["Locked Python box"].result == FIX
 
 
+@pytest.mark.parametrize(("state", "result"), [("active", OK), ("disabled_fork", FIX), ("disabled_manually", FIX)])
+async def test_workflows_that_github_switched_off_are_named(checked, github, state, result):
+    github.workflows = [
+        {"id": 1, "name": "4. Forecast in contests", "state": state,
+         "path": ".github/workflows/run_bot_on_tournament.yaml"},
+        {"id": 2, "name": "5. Weekly review", "state": "active", "path": ".github/workflows/review_bot.yaml"},
+    ]  # fmt: skip
+    line = (await checked())["Automatic runs"]
+    assert line.result == result and ("4. Forecast in contests" in line.detail) == (result == FIX)
+    assert "5. Weekly review" not in line.detail
+
+
 async def test_flex_gone_is_worth_a_look_not_a_failure(checked):
     lines = await checked(lambda s: setattr(s.openrouter, "listing", []))
     assert lines["Half-price flex tier"].result == LOOK

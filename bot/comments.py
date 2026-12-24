@@ -19,6 +19,10 @@ def _plain(text: str) -> str:
     return re.sub(r"^\s*#+\s*", "", text, flags=re.MULTILINE).strip()
 
 
+def _line(text: str) -> str:
+    return _plain(" ".join(text.split()))[:200]
+
+
 def write_comment(outcome: Outcome) -> str:
     forecast = outcome.forecast
     assert forecast is not None
@@ -37,7 +41,7 @@ def write_comment(outcome: Outcome) -> str:
         f"*Forecaster 1*: {forecast.headline}",
         "",
         "# RESEARCH",
-        *(f"- [{mark}] {_plain(title) or 'Untitled'}: {url}" for mark, title, url in listed),
+        *(f"- [{mark}] {_line(title) or 'Untitled'}: {url}" for mark, title, url in listed),
         "" if listed else "No outside sources were used.",
         "# FORECASTS",
         "## R1: Forecaster 1 Reasoning",

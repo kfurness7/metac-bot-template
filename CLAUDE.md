@@ -90,8 +90,9 @@ Each step still needs the owner's yes.
 
 - Week of January 4, 2027: buy the first $15 of credit, dry run, one test post.
 - **January 11:** MiniBench rehearsal, about 60 questions, $4 to $7.
-- Before January 25: buy the other $32, fill in the participation form.
-- **January 25:** the season's first questions open.
+- **By January 22:** buy the other $32, fill in the participation form, switch the season on. The
+  setup check found one season question already open. It closes January 25 at 05:59 UTC.
+- **January 25:** the season's other questions start opening.
 
 ## How it works
 

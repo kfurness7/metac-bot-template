@@ -102,6 +102,8 @@ A test run there should succeed with status 204.
 3. Open **Settings > Secrets and variables > Actions** and choose the **Variables** tab.
 4. Click **New repository variable** and add the switch you want from the table below.
 
+**Do this for the Spring 2027 season by Friday, January 22.** Its first question is already open and closes on January 25 at 05:59 UTC, which is late on January 24 in most of the US. The others start opening on January 25.
+
 ## The switches
 
 | Variable | Value | What it does |

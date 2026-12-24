@@ -13,6 +13,14 @@ dependencies = [
     "openai>=2.0.0,<3",
     "python-dotenv>=1.0.1,<2",
     "forecasting-tools>=0.2.90,<0.4.0",
+    "aiohttp>=3.11,<4",
+    "beautifulsoup4>=4.12,<5",
+    "cryptography>=44,<49",
+    "lxml>=5.3,<7",
+    "metaculus-bot-review>=0.1.1,<0.2",
+    "pypdf>=5.1,<7",
+    "trafilatura>=2.0,<3",
+    "yfinance>=0.2.60,<2",
 ]
 
 [dependency-groups]
@@ -22,8 +30,16 @@ integrations = [
 ]
 dev = [
     "ipykernel>=6.29.5,<7",
+    "pytest>=8.3,<10",
+    "pytest-asyncio>=0.25,<2",
 ]
 
 [tool.uv]
 exclude-newer = "7 days"
 exclude-newer-package = { forecasting-tools = false }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+filterwarnings = ["ignore::DeprecationWarning"]

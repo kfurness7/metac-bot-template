@@ -1,6 +1,9 @@
 ###  Specific to Project ###
 benchmarks/
 sandbox.py
+# What a run of the bot leaves behind
+out/
+logs/
 
 
 ### General gitignore ###

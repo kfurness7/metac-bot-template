@@ -1,0 +1,32 @@
+# Runs the bot's own tests on every proposed change. They use pretend services, so they
+# need no keys, spend nothing and post nothing.
+name: "Tests (automatic)"
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+        with:
+          flags: ""
+      - name: Build the locked Python box
+        run: docker build --quiet --tag forecast-sandbox sandbox
+      - name: Run the tests
+        run: uv run --no-sync pytest -q
+        env:
+          NEED_DOCKER: "yes"

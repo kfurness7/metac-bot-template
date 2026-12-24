@@ -1,0 +1,33 @@
+# A free check of the whole setup: keys, spending limit, data sources, the locked Python
+# box, alerts and switches. It asks no AI model anything and posts nothing.
+name: "1. Check setup (free)"
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - name: Check everything
+        run: uv run --no-sync python main.py check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          ENTER_SEASON: ${{ vars.ENTER_SEASON }}
+          ENTER_MINIBENCH: ${{ vars.ENTER_MINIBENCH }}
+          BOT_SETUP: ${{ vars.BOT_SETUP }}
+          AI_CREDIT_USD: ${{ vars.AI_CREDIT_USD }}

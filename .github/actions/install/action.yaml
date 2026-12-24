@@ -1,0 +1,21 @@
+name: Install the bot
+description: Python, uv and the exact package versions listed in uv.lock
+
+inputs:
+  flags:
+    description: Extra flags for uv sync
+    default: "--no-dev"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - uses: astral-sh/setup-uv@v10.3.0
+      with:
+        version: "0.13.1"
+    - shell: bash
+      env:
+        FLAGS: ${{ inputs.flags }}
+      run: uv sync --locked $FLAGS

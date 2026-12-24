@@ -1,54 +1,122 @@
-name: Review recent forecasts
+# The weekly one-page review, posted as an issue on Mondays while a contest is on. It
+# only looks at questions that have resolved, and it costs about 5 to 10 cents.
+#
+# Started by hand it shows the same numbers for free, without the AI's explanations.
+#
+# Several times a day it also checks that the forecasting workflow is still alive.
+name: "5. Weekly review"
+run-name: ${{ github.event_name == 'schedule' && 'Check on the bot' || 'Review by hand (free)' }}
 
 on:
   workflow_dispatch:
-    inputs:
-      days:
-        description: "How many days back to look for resolved questions"
-        default: "30"
   schedule:
-    - cron: "0 6 * * 1" # weekly, Monday morning
+    - cron: "41 */4 * * *" # GitHub's timer skips runs, so Monday gets three chances
 
-# Add concurrency group to prevent parallel runs
+permissions: {}
+
 concurrency:
-  group: ${{ github.workflow }}
+  group: review
   cancel-in-progress: false
 
-# Scores how the bot's resolved forecasts turned out. Read-only: it makes no
-# forecasts, spends nothing on LLMs, and publishes nothing.
-# The weekly run is off by default: set the repository variable REVIEW_BOT_ENABLED to
-# true to turn it on. Running it by hand always works.
 jobs:
-  review_job:
-    if: vars.REVIEW_BOT_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+  gate:
+    name: Is a review due?
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+      problems: ${{ steps.gate.outputs.problems }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
         with:
-          python-version: "3.11"
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
-        with:
-          version: "0.13.1"
-      - name: Install dependencies
-        run: uv sync --locked --group integrations
-      - name: Review forecasts
-        run: |
-          uv run bot-review review \
-            --resolved-since ${{ inputs.days || 30 }} \
-            --output review.json \
-            --summary review.md
+          persist-credentials: false
+      - id: gate
+        name: Look at the calendar and at the forecasting runs
+        run: python3 -m bot.gate review
         env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ENTER_SEASON: ${{ vars.ENTER_SEASON }}
+          ENTER_MINIBENCH: ${{ vars.ENTER_MINIBENCH }}
+
+  review:
+    name: Review
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      problems: ${{ steps.bot.outputs.problems }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - name: Fetch the encrypted logs of earlier runs
+        run: python3 -m bot.fetch_logs logs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - id: bot
+        name: Write the review
+        run: uv run --no-sync python main.py review $FREE
+        env:
+          FREE: ${{ github.event_name != 'schedule' && '--no-ai' || '' }}
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
-      - name: Show the summary in the run page
-        run: cat review.md >> $GITHUB_STEP_SUMMARY
-      - name: Keep the review
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      # GitHub deletes saved files after 90 days, so each review saves one encrypted file
+      # with the whole season so far.
+      - name: Keep the season's encrypted log
+        if: github.event_name == 'schedule'
         uses: actions/upload-artifact@v4
         with:
-          name: review
-          path: |
-            review.json
-            review.md
+          name: season-log
+          path: out/season-log.enc
+          if-no-files-found: ignore
           retention-days: 90
+      - name: Keep the page
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'schedule' && 'weekly-review' || 'review-by-hand' }}
+          path: |
+            out/summary.md
+            out/problems.json
+          retention-days: 90
+
+  tell:
+    name: Tell the owner
+    needs: [gate, review]
+    if: >-
+      ${{ always() && github.event_name == 'schedule' && (needs.review.result == 'success'
+      || contains(needs.*.result, 'failure') || needs.gate.outputs.problems) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true # there's no page on most days
+        with:
+          name: weekly-review
+          path: found
+      - name: Post the review as an issue
+        if: needs.review.result == 'success'
+        run: python3 -m bot.alerts page found/summary.md
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Report anything that needs a look
+        if: always()
+        run: python3 -m bot.alerts problems found
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOB_RESULTS: '{"daily check": "${{ needs.gate.result }}", "weekly review": "${{ needs.review.result }}"}'
+          EXTRA_PROBLEMS: ${{ needs.gate.outputs.problems }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

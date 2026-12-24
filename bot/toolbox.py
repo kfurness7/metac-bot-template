@@ -144,6 +144,7 @@ class ToolBox:
         self.evidence = Evidence()
         self.used: Counter = Counter()
         self.failed: Counter = Counter()
+        self.refused: Counter = Counter()  # asked for, but past a limit
         self.sources: list[Result] = []
         self.record: list[dict] = []  # every call and its answer, for the log
         self._data_dir: Path | None = None
@@ -171,8 +172,10 @@ class ToolBox:
         if runner is None:
             return f"Error: there's no tool called {name}."
         if self.calls_left <= 0:
+            self.refused[name] += 1
             return "No tool calls left. Hand in your forecast now."
         if self.used[name] >= self.limits.get(name, 0):
+            self.refused[name] += 1
             return f"You've used {name} as often as allowed. Work with what you have."
         self.used[name] += 1
         try:

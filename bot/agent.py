@@ -32,6 +32,7 @@ GATHER_SECONDS = 75
 OFFICIAL_CHARACTERS = 4_000
 BACKUP_EVIDENCE = 24_000
 BACKUP_COST = 0.06
+LAST_BACKUP_COST = 0.02  # the cheapest model writes 40,000 tokens for this
 MEMO_RESEARCH_COST, MEMO_HARD_COST = 0.02, 0.03
 
 
@@ -60,6 +61,12 @@ class Outcome:
     problems: list[str]
     seconds: float
     sources: list[tuple[str, str, str]] = field(default_factory=list)  # marker, title, address
+    research_ended: str = ""  # why, in a few words
+
+    @property
+    def cut_off(self) -> int:
+        """How many replies hit the length limit."""
+        return sum(not turn.get("complete", True) for turn in self.turns)
 
 
 @dataclass
@@ -70,6 +77,7 @@ class Forecaster:
     plan: Plan
     cost: float = 0.0
     how: str = ""
+    research_ended: str = ""
     turns: list[dict] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
@@ -103,6 +111,7 @@ class Forecaster:
                 (f"S{number}", source.title, source.url)
                 for number, source in enumerate(self.box.sources, start=1)
             ],
+            research_ended=self.research_ended,
         )
 
     def _time_left(self) -> timedelta:
@@ -200,7 +209,11 @@ class Forecaster:
             if self.question.time_left().total_seconds() < 45:
                 self._problem("Ran out of time before a backup model could answer.")
                 return None
-            if self.cost + 0.02 > settings.ABSOLUTE_STOP_COST and lane != settings.LUNA_NORMAL:
+            if lane == settings.LUNA_NORMAL:  # so cheap that it always gets room to answer
+                most = self.cost + LAST_BACKUP_COST
+            elif self.cost + 0.02 <= settings.ABSOLUTE_STOP_COST:
+                most = min(self.cost + BACKUP_COST, settings.ABSOLUTE_STOP_COST + 0.02)
+            else:
                 continue
             self.how = f"backup: {lane.name}"
             try:
@@ -213,7 +226,7 @@ class Forecaster:
                     finish=SUBMIT,
                     due=prompts.RESEARCH_IS_OVER,
                     research_stop=0.0,
-                    hard_stop=min(self.cost + BACKUP_COST, settings.ABSOLUTE_STOP_COST + 0.02),
+                    hard_stop=most,
                 )
                 assert isinstance(result, Forecast)
                 return result
@@ -243,21 +256,34 @@ class Forecaster:
         """Ask, run the tools it asks for, repeat, until it hands in an accepted answer."""
         items: list[dict] = [_user(first)]
         must_finish = only_finish = len(tools) == 1
-        nudges = 0
+        # Research can use all the money up to the hard stop, so the answer gets a bit more.
+        answer_stop = hard_stop
+        if not only_finish:
+            answer_stop += settings.ANSWER_EXTRA * max(0.0, hard_stop - self.cost)
+        lost = 0.0  # what research replies cost that were cut off
+        cut_off = nudges = 0
         for call_number in range(1, settings.MAX_MODEL_CALLS + 1):
             left = self.question.time_left()
-            if call_number > 1 and self.cost >= hard_stop:
-                raise GaveUp(f"reached the cost limit of ${hard_stop:.2f}")
+            if call_number > 1 and self.cost >= answer_stop:
+                raise GaveUp(f"reached the cost limit of ${answer_stop:.2f}")
             if left.total_seconds() < 45:
                 raise GaveUp("ran out of time")
-            if not must_finish and (
-                self.cost >= research_stop
-                or self.box.calls_left == 0
-                or left < settings.WRAP_UP_WINDOW
-                or call_number > settings.MAX_MODEL_CALLS - 4
-            ):
-                must_finish = True
-                items.append(_user(due))
+            if not must_finish:
+                why = ""
+                if self.box.calls_left == 0:
+                    why = "tool-call limit"
+                elif self.cost - lost >= research_stop or self.cost >= hard_stop:
+                    why = "cost limit"
+                elif cut_off > 2:
+                    why = "too many cut-off replies"
+                elif call_number > settings.MAX_MODEL_CALLS - 4:
+                    why = "limit on steps"
+                elif left < settings.WRAP_UP_WINDOW:
+                    why = "little time left"
+                if why:
+                    must_finish = True
+                    self.research_ended = self.research_ended or why
+                    items.append(_user(due))
             # With little money or time left, take the first valid answer.
             self.examiner.lenient = (
                 self.cost >= 0.85 * hard_stop
@@ -273,18 +299,25 @@ class Forecaster:
                 items=items,
                 tools=tools,
                 tool_choice={"type": "function", "name": finish} if must_finish else "auto",
-                max_output_tokens=self._room(lane, normal, hard_stop),
+                max_output_tokens=self._room(
+                    lane, normal, answer_stop if must_finish else hard_stop
+                ),
                 session_id=f"q{self.question.question_id}-{finish}-{lane.model}",
             )
 
             if not reply.complete:
-                # It hit the length limit. Half an answer can't be replayed, so start this
-                # turn again and insist on the final answer.
+                # It hit the length limit. Half a reply can't be sent back, so all of it is
+                # lost. That bought no research, so research goes on and only the hard stop
+                # counts what it cost.
+                cut_off += 1
+                if not must_finish:
+                    lost += reply.cost
+                    items.append(_user(prompts.RAN_LONG))
+                    continue
                 nudges += 1
                 if nudges > 2:
                     raise GaveUp("replies kept being cut off")
-                must_finish = True
-                items.append(_user(prompts.RAN_LONG))
+                items.append(_user(prompts.ANSWER_RAN_LONG))
                 continue
             items += reply.output
             if not reply.calls:
@@ -292,11 +325,14 @@ class Forecaster:
                 if nudges > 2:
                     raise GaveUp("it didn't hand in an answer")
                 must_finish = True
+                self.research_ended = self.research_ended or "it had enough"
                 items.append(_user(due))
                 continue
 
             answers, accepted = await self._handle(reply.calls, finish)
             if accepted is not None:
+                if not must_finish:
+                    self.research_ended = self.research_ended or "it had enough"
                 return accepted
             items += answers
         raise GaveUp("too many steps without an answer")
@@ -371,11 +407,11 @@ class Forecaster:
         )
         return reply
 
-    def _room(self, lane: Lane, normal: Lane | None, hard_stop: float) -> int:
+    def _room(self, lane: Lane, normal: Lane | None, stop: float) -> int:
         """How long the next reply may be, so that one reply can't break the cost limit."""
         flex_now = lane.is_flex and self._time_left() > settings.FLEX_CUTOFF
         price = (lane if flex_now or normal is None else normal).output_price
-        affordable = int(max(0.0, hard_stop - self.cost) / price * 1e6)
+        affordable = int(max(0.0, stop - self.cost) / price * 1e6)
         return max(settings.MIN_OUTPUT_TOKENS, min(settings.MAX_OUTPUT_TOKENS, affordable))
 
     # ------------------------------------------------------------------

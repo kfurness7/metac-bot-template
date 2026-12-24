@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 import pytest
 
 import main
+from bot import settings
 from bot.logbook import Logbook
 from bot.practice.run import PracticeRun, load_questions
-from tests.pretend import careful_model, flex_busy
+from tests.pretend import call, careful_model, flex_busy
 
 
 def any_question_model(request: dict, number: int):
@@ -39,22 +40,63 @@ async def test_the_whole_run_passes_and_reports(stage, tmp_path, setup):
         await trial.go()
         page = trial.report()
         assert trial.passed, page
-        assert "10 of 10 answers are valid" in page and "**Passed.**" in page
+        assert "10 of 10 answers are valid" in page and "**Passed" in page
         assert page.count("| valid |") == 10
+        assert "Replies cut off for length: 0 of " in page
+        assert "Why research ended: it had enough (10)" in page
+        assert "Tool calls refused at a limit: none" in page
 
 
-async def test_a_dear_run_recommends_the_backup_setup(stage, tmp_path):
+@pytest.mark.parametrize(
+    ("each_reply", "questions", "verdict"),
+    [
+        (0.025, 10, "money to spare.** 7.5 cents is under 9"),
+        (0.025, 1, "**Passed.**"),  # one question says too little to change the limits
+        (0.033, 10, "**Passed.**"),
+        (0.040, 10, "switch to setup C"),
+    ],
+)
+async def test_the_average_cost_decides_what_comes_next(stage, tmp_path, each_reply, questions, verdict):
     async with stage(any_question_model) as s:
         real = s.router._read_reply
 
-        def pricey(lane, body, seconds):
-            body["usage"]["cost"] = 0.04
+        def priced(lane, body, seconds):
+            body["usage"]["cost"] = each_reply
             return real(lane, body, seconds)
 
-        s.router._read_reply = pricey
-        trial = PracticeRun(s.router, s.services, Logbook(tmp_path / "l.enc", {}), "D", 2.5)
+        s.router._read_reply = priced
+        trial = PracticeRun(s.router, s.services, Logbook(tmp_path / "l.enc", {}), "D", 2.5, only=questions)
         await trial.go()
-        assert trial.average_cost > 0.11 and "switch to setup C" in trial.report()
+        assert trial.average_cost == pytest.approx(3 * each_reply)
+        assert verdict in trial.report()
+
+
+async def test_cut_off_replies_show_up_in_the_report(stage, tmp_path):
+    async with stage(any_question_model) as s:
+        s.openrouter.truncate = {1, 2}
+        trial = PracticeRun(s.router, s.services, Logbook(tmp_path / "l.enc", {}), "D", 2.5, only=1)
+        await trial.go()
+        assert trial.passed
+        assert "**Replies cut off for length: 2 of 5 (question 1)**" in trial.report()
+
+
+async def test_the_report_shows_which_limits_were_reached(stage, tmp_path):
+    def script(request, number):
+        if request["tool_choice"] != "auto":
+            return any_question_model(request, number)
+        return [
+            call("web_search", {"query": f"more {number}", "days_back": 0, "site": ""}, number * 10 + n)
+            for n in range(3)
+        ]
+
+    async with stage(script) as s:
+        trial = PracticeRun(s.router, s.services, Logbook(tmp_path / "l.enc", {}), "D", 2.5, only=1)
+        await trial.go()
+        page = trial.report()
+        assert "Why research ended: limit on steps (1)" in page
+        asked = 3 * (len(s.openrouter.requests) - 1)
+        refused = asked - settings.MAX_SEARCHES
+        assert f"Tool calls refused at a limit: {refused} (search {refused})" in page
 
 
 async def test_the_spending_limit_stops_it(stage, tmp_path):

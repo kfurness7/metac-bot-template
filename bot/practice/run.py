@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import dataclass, replace
+import textwrap
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +30,7 @@ from bot.logbook import Logbook
 from bot.openrouter import BadKey, OpenRouter, OutOfCredit
 from bot.question import BINARY, CHOICE, Question, from_library
 from bot.runner import record_of
-from bot.toolbox import PYTHON, READ, SEARCH, Services, ToolBox
+from bot.toolbox import DATA, MARKETS, PYTHON, READ, SEARCH, Services, ToolBox
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ NAMES = {
     "discrete": "Whole number",
     "date": "Date",
 }
+TOOLS = {SEARCH: "search", READ: "page", DATA: "data", MARKETS: "market prices", PYTHON: "code"}
 
 
 def load_questions(hours: float = 3) -> list[Question]:
@@ -86,6 +89,7 @@ class Row:
     question: Question
     outcome: Outcome | None = None
     problem: str = ""
+    refused: Counter = field(default_factory=Counter)  # tool calls past a limit
 
     @property
     def passed(self) -> bool:
@@ -109,6 +113,7 @@ class PracticeRun:
         self.spending_limit = spending_limit
         questions = load_questions()
         self.rows = [Row(question) for question in questions[: only or len(questions)]]
+        self.all_ten = len(self.rows) == len(questions)
         self.shared = Shared(router)
         self._running = 0
         self._change = asyncio.Condition()
@@ -147,6 +152,7 @@ class PracticeRun:
     async def _answer(self, row: Row) -> None:
         box = ToolBox(row.question, self.services)
         plan = make_plan(SEASON_ALLOWANCE, self.setup)
+        row.refused = box.refused
         try:
             row.outcome = await Forecaster(row.question, self.shared, box, plan).run()
         except (OutOfCredit, BadKey) as error:
@@ -184,11 +190,13 @@ class PracticeRun:
             "",
             f"- **Average cost: {100 * self.average_cost:.1f} cents a question** "
             f"(total ${usage.cost:.2f})",
+            f"- **Replies cut off for length: {self._cut_off()}**",
             f"- {usage.flex_served} replies came at the half price and {usage.normal_calls} at "
             f"normal prices. Flex was busy {usage.flex_refused} time(s).",
         ]
         if usage.wrong_tier:
             lines.append(f"- {usage.wrong_tier} flex request(s) were served at another tier.")
+        lines += self._limits()
         search = self.services.searcher.usage
         lines.append(
             f"- Free search credit used: ${search.free_credit_used:.3f} for {search.searches} "
@@ -213,7 +221,7 @@ class PracticeRun:
                     for text in (
                         str(number),
                         NAMES.get(question.kind, question.kind),
-                        question.title[:90],
+                        textwrap.shorten(question.title, 90, placeholder=" ..."),
                         _short(question, forecast) if forecast else "none",
                         _real(question),
                         f"{100 * outcome.cost:.1f}¢" if outcome else "0",
@@ -234,6 +242,26 @@ class PracticeRun:
             lines += ["", f"Some answers came from elsewhere: {', '.join(others)}."]
         return "\n".join(lines) + "\n"
 
+    def _cut_off(self) -> str:
+        done = [(n, row.outcome) for n, row in enumerate(self.rows, start=1) if row.outcome]
+        replies = sum("complete" in turn for _, outcome in done for turn in outcome.turns)
+        count = sum(outcome.cut_off for _, outcome in done)
+        where = ", ".join(str(n) for n, outcome in done if outcome.cut_off)
+        return f"{count} of {replies}" + (f" (question {where})" if where else "")
+
+    def _limits(self) -> list[str]:
+        """What ended the research. It shows which limits are worth raising."""
+        ended = Counter(
+            row.outcome.research_ended or "the main model failed" for row in self.rows if row.outcome
+        )
+        refused = sum((row.refused for row in self.rows), Counter())
+        why = ", ".join(f"{reason} ({n})" for reason, n in ended.most_common())
+        which = ", ".join(f"{TOOLS.get(name, name)} {n}" for name, n in refused.most_common())
+        return [
+            f"- Why research ended: {why or 'it never started'}",
+            f"- Tool calls refused at a limit: {f'{refused.total()} ({which})' if which else 'none'}",
+        ]
+
     def _verdict(self) -> str:
         if not self.passed:
             return "**Not ready.** Send this page to Claude before going further."
@@ -242,6 +270,12 @@ class PracticeRun:
             return (
                 f"**Works, but too expensive.** {cents:.1f} cents is over the 11-cent limit for "
                 "setup D, so the plan is to switch to setup C and practice with that."
+            )
+        if self.all_ten and self.average_cost < settings.SPARE_MONEY_BELOW:
+            return (
+                f"**Passed, with money to spare.** {cents:.1f} cents is under 9, so the plan is to "
+                "raise the search, page and tool-call limits until a question averages 10 to 11 "
+                "cents. Show this page to Claude. Nothing changes by itself."
             )
         return "**Passed.** Every answer is valid and the cost is within budget."
 

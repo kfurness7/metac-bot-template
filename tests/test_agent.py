@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 
 from bot import clock, curves, settings
-from bot.agent import Forecaster, Outcome, Shared
+from bot.agent import BACKUP_COST, Forecaster, Outcome, Shared
 from bot.budget import make_plan
 from bot.openrouter import OutOfCredit
 from bot.practice.run import load_questions
@@ -32,6 +32,23 @@ async def forecast(stage, question: Question, setup: str = "D", allowance: float
     shared = shared or Shared(stage.router)
     outcome = await Forecaster(question, shared, box, make_plan(allowance, setup)).run()
     return outcome, box
+
+
+def use_all_the_room(stage, which: set[int] | None = None) -> None:
+    """Makes replies as long, and as dear, as each request allows. All of them, or just some."""
+    real = stage.router._read_reply
+
+    def read(lane, body, seconds):
+        if which is None or len(stage.openrouter.requests) in which:
+            room = stage.openrouter.requests[-1]["max_output_tokens"]
+            body["usage"]["cost"] = 0.012 * lane.input_price + room * lane.output_price / 1e6
+        return real(lane, body, seconds)
+
+    stage.router._read_reply = read
+
+
+def last_words(request: dict) -> str:
+    return request["input"][-1]["content"][0]["text"]
 
 
 def check_valid(question: Question, outcome: Outcome) -> None:
@@ -128,33 +145,120 @@ async def test_a_model_that_never_stops_researching_is_stopped(stage, questions)
         assert outcome.cost < settings.HARD_STOP_COST
 
 
-async def test_cost_cap_holds_when_every_reply_is_expensive(stage, questions):
-    question = questions[BINARY]
+@pytest.mark.parametrize("setup", ["D", "C"])
+@pytest.mark.parametrize("minutes_left", [180, 50])  # on flex, then at the normal price
+@pytest.mark.parametrize("cut_off", [False, True])
+async def test_cost_cap_holds_when_every_reply_is_as_long_as_allowed(
+    stage, questions, setup, minutes_left, cut_off
+):
+    question = replace(
+        questions[BINARY], close_time=clock.utc_now() + timedelta(minutes=minutes_left)
+    )
 
     def script(request, number):
         return [call("run_python", {"code": f"print({number})"}, number)]  # never answers
 
     async with stage(script) as s:
-        real = s.router._read_reply
-
-        def pricey(lane, body, seconds):  # every reply uses all the room it was given
-            room = s.openrouter.requests[-1]["max_output_tokens"]
-            body["usage"]["cost"] = 0.012 * lane.input_price + room * lane.output_price / 1e6
-            return real(lane, body, seconds)
-
-        s.router._read_reply = pricey
-        outcome, _ = await forecast(s, question)
+        use_all_the_room(s)
+        if cut_off:
+            s.openrouter.truncate = set(range(1, 100))
+        outcome, _ = await forecast(s, question, setup)
         assert outcome.forecast is None
         assert settings.HARD_STOP_COST < outcome.cost < settings.MOST_ONE_QUESTION_CAN_COST
 
 
-async def test_cut_off_replies_are_retried_then_given_up(stage, questions):
+async def test_a_cut_off_reply_doesnt_end_the_research(stage, questions):
     question = questions[BINARY]
     async with stage(careful_model(question)) as s:
         s.openrouter.truncate = {1}
+        outcome, box = await forecast(s, question)
+        check_valid(question, outcome)
+        assert outcome.how == "setup D" and outcome.cut_off == 1
+        assert s.openrouter.requests[1]["tool_choice"] == "auto"
+        assert "Carry on" in last_words(s.openrouter.requests[1])
+        assert box.used["web_search"] == box.used["run_python"] == 1
+        assert outcome.research_ended == "it had enough"
+
+
+async def test_not_even_when_that_reply_cost_more_than_research_may(stage, questions):
+    question = questions[BINARY]
+    async with stage(careful_model(question)) as s:
+        s.openrouter.truncate = {1}
+        use_all_the_room(s, {1})
+        outcome, box = await forecast(s, question)
+        assert s.openrouter.requests[0]["max_output_tokens"] == 24_000
+        assert outcome.turns[0]["cost"] > settings.RESEARCH_STOP_COST
+        assert box.used["web_search"] == box.used["run_python"] == 1
+        assert outcome.how == "setup D" and outcome.research_ended == "it had enough"
+
+
+async def test_the_answer_gets_room_after_long_replies_used_up_the_money(stage, questions):
+    question = questions[BINARY]
+    async with stage(careful_model(question)) as s:
+        s.openrouter.truncate = {1, 2}
+        use_all_the_room(s, {1, 2})
         outcome, _ = await forecast(s, question)
         check_valid(question, outcome)
-        assert outcome.how == "setup D"
+        assert sum(turn["cost"] for turn in outcome.turns[:2]) > settings.HARD_STOP_COST
+        assert outcome.how == "setup D" and outcome.research_ended == "cost limit"
+        assert s.openrouter.requests[2]["tool_choice"]["name"] == "submit_forecast"
+        assert s.openrouter.requests[2]["max_output_tokens"] > settings.MIN_OUTPUT_TOKENS
+
+
+async def test_a_cut_off_answer_is_asked_for_again(stage, questions):
+    question = questions[BINARY]
+
+    def script(request, number):
+        if request["tool_choice"] == "auto":
+            return [call("read_page", {"url": f"https://site{number}.example.com", "find": ""}, number)]
+        if not s.openrouter.truncate:
+            s.openrouter.truncate = {number}
+        return [call("submit_forecast", answer_for(question), number)]
+
+    async with stage(script) as s:
+        outcome, _ = await forecast(s, question)
+        check_valid(question, outcome)
+        assert outcome.how == "setup D" and outcome.cut_off == 1
+        assert s.openrouter.requests[-1]["tool_choice"]["name"] == "submit_forecast"
+        assert "hand in your answer now" in last_words(s.openrouter.requests[-1])
+
+
+async def test_replies_that_are_always_cut_off_dont_go_on_for_ever(stage, questions):
+    question = questions[BINARY]
+    steady = careful_model(question)
+
+    async with stage(steady) as s:
+        s.openrouter.truncate = set(range(1, 7))  # cheap ones, so money doesn't stop them
+        outcome, _ = await forecast(s, question)
+        check_valid(question, outcome)
+        assert outcome.research_ended == "too many cut-off replies"
+        assert "Gemini" in outcome.how and len(s.openrouter.requests) == 7
+
+
+async def test_the_last_backup_always_gets_room_to_answer(stage, questions):
+    """However much the others spent. A missed question scores zero."""
+    question = questions[BINARY]
+    steady = careful_model(question)
+    prices = {settings.SOL_FLEX.model: 0.07, settings.GEMINI_BACKUP.model: 0.05}
+
+    def script(request, number):
+        if request["model"] in prices:
+            return [call("run_python", {"code": f"print({number})"}, number)]  # never answers
+        return steady(request, number)
+
+    async with stage(script) as s:
+        real = s.router._read_reply
+
+        def pricey(lane, body, seconds):
+            body["usage"]["cost"] = prices.get(lane.model, body["usage"]["cost"])
+            return real(lane, body, seconds)
+
+        s.router._read_reply = pricey
+        outcome, _ = await forecast(s, question)
+        check_valid(question, outcome)
+        assert "Luna" in outcome.how
+        assert outcome.cost > settings.ABSOLUTE_STOP_COST + 0.02
+        assert s.openrouter.requests[-1]["max_output_tokens"] == settings.MAX_OUTPUT_TOKENS
 
 
 async def test_backup_models_take_over_when_openai_is_down(stage, questions):
@@ -171,6 +275,8 @@ async def test_backup_models_take_over_when_openai_is_down(stage, questions):
         check_valid(question, outcome)
         assert "Gemini" in outcome.how
         assert question.time_left() > timedelta(minutes=40)  # it kept time in hand
+        most = 1e6 * BACKUP_COST / settings.GEMINI_BACKUP.output_price
+        assert s.openrouter.requests[-1]["max_output_tokens"] == pytest.approx(most, abs=1)
 
 
 async def test_no_guess_is_made_up_when_everything_fails(stage, questions):

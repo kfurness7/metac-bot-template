@@ -9,7 +9,7 @@ on:
         description: "This spends up to $2.50 of your AI credit. Type YES to go ahead"
         required: true
       setup:
-        description: "Which setup to practise with (D is the main one, C is the backup)"
+        description: "Which setup to practice with (D is the main one, C is the backup)"
         type: choice
         options: ["D", "C"]
         default: "D"
@@ -28,7 +28,7 @@ concurrency:
 jobs:
   practice:
     name: Practice
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 200
     permissions:
       contents: read
@@ -41,11 +41,11 @@ jobs:
             echo "::error::Nothing ran and nothing was spent. To go ahead, type YES in the first box."
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - name: Practise
+      - name: Practice
         timeout-minutes: 180
         run: uv run --no-sync python main.py practice --setup "$SETUP" --questions "$QUESTIONS"
         env:
@@ -56,7 +56,7 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
       - name: Keep the encrypted log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: practice-log
           path: out/log.enc

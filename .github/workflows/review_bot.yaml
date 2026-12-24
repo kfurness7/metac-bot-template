@@ -21,7 +21,7 @@ concurrency:
 jobs:
   gate:
     name: Is a review due?
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -30,7 +30,7 @@ jobs:
       go: ${{ steps.gate.outputs.go }}
       problems: ${{ steps.gate.outputs.problems }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - id: gate
@@ -45,7 +45,7 @@ jobs:
     name: Review
     needs: gate
     if: needs.gate.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
@@ -53,7 +53,7 @@ jobs:
     outputs:
       problems: ${{ steps.bot.outputs.problems }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
@@ -63,7 +63,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - id: bot
         name: Write the review
-        run: uv run --no-sync python main.py review $FREE
+        run: uv run --no-sync python main.py review ${FREE:+"$FREE"}
         env:
           FREE: ${{ github.event_name != 'schedule' && '--no-ai' || '' }}
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
@@ -72,14 +72,14 @@ jobs:
       # with the whole season so far.
       - name: Keep the season's encrypted log
         if: github.event_name == 'schedule'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: season-log
           path: out/season-log.enc
           if-no-files-found: ignore
           retention-days: 90
       - name: Keep the page
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ github.event_name == 'schedule' && 'weekly-review' || 'review-by-hand' }}
           path: |
@@ -93,16 +93,16 @@ jobs:
     if: >-
       ${{ always() && github.event_name == 'schedule' && (needs.review.result == 'success'
       || contains(needs.*.result, 'failure') || needs.gate.outputs.problems) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         continue-on-error: true # there's no page on most days
         with:
           name: weekly-review

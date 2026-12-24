@@ -15,7 +15,7 @@ permissions: {}
 jobs:
   gate:
     name: Is there anything to do?
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -24,7 +24,7 @@ jobs:
       go: ${{ steps.gate.outputs.go }}
       problems: ${{ steps.gate.outputs.problems }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - id: gate
@@ -40,7 +40,7 @@ jobs:
     needs: gate
     # If the check above broke, go ahead anyway. The bot reads the switches again itself.
     if: ${{ !cancelled() && needs.gate.outputs.go != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 250
     concurrency:
       group: forecasting
@@ -50,7 +50,7 @@ jobs:
     outputs:
       problems: ${{ steps.bot.outputs.problems }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
@@ -70,7 +70,7 @@ jobs:
           AI_CREDIT_USD: ${{ vars.AI_CREDIT_USD }}
       - name: Keep the encrypted log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: forecast-log
           path: out/log.enc
@@ -78,7 +78,7 @@ jobs:
           retention-days: 90
       - name: Keep the public report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: report
           path: |
@@ -93,16 +93,16 @@ jobs:
     if: >-
       ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
       || needs.gate.outputs.problems || needs.forecast.outputs.problems) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         continue-on-error: true # there's no report when the bot broke early
         with:
           name: report

@@ -241,7 +241,7 @@ class PracticeRun:
         if self.setup == "D" and self.average_cost > settings.SETUP_D_MAX_AVERAGE:
             return (
                 f"**Works, but too expensive.** {cents:.1f} cents is over the 11-cent limit for "
-                "setup D, so the plan is to switch to setup C and practise with that."
+                "setup D, so the plan is to switch to setup C and practice with that."
             )
         return "**Passed.** Every answer is valid and the cost is within budget."
 

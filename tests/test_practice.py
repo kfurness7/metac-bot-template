@@ -27,7 +27,7 @@ def test_ten_closed_questions_of_every_type():
     }  # fmt: skip
     now = datetime.now(timezone.utc)
     for question in questions:
-        assert question.resolve_time < now, "never practise on open or upcoming questions"
+        assert question.resolve_time < now, "never practice on open or upcoming questions"
         assert question.pretend_now < question.resolve_time
     assert sum(question.resolution is not None for question in questions) >= 7
 

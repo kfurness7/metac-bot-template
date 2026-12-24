@@ -77,12 +77,19 @@ def test_tests_get_no_keys():
 
 
 def test_only_githubs_own_actions_are_used():
+    """These are the versions made for Node 24. GitHub removed Node 20 in September 2026."""
     text = "\n".join(FILES.values()) + (FOLDER.parent / "actions" / "install" / "action.yaml").read_text()
     used = {re.sub(r"\s.*", "", u) for u in re.findall(r"uses: (.+)", text)}
     assert used == {
-        "actions/checkout@v4", "actions/setup-python@v5", "actions/upload-artifact@v4",
-        "actions/download-artifact@v4", "./.github/actions/install",
+        "actions/checkout@v6", "actions/setup-python@v6", "actions/upload-artifact@v6",
+        "actions/download-artifact@v7", "./.github/actions/install",
     }  # fmt: skip
+
+
+def test_the_machine_can_not_change_during_the_season():
+    """GitHub moves "ubuntu-latest" to a new system whenever it likes."""
+    machines = {job["runs-on"] for flow in WORKFLOWS.values() for job in flow["jobs"].values()}
+    assert machines == {"ubuntu-24.04"}
 
 
 def test_the_starter_bot_can_not_be_started():

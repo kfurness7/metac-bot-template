@@ -10,13 +10,13 @@ permissions: {}
 jobs:
   check:
     name: Check setup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read # to see whether the automatic workflows are switched on
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/install

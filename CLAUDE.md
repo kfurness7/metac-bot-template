@@ -71,7 +71,8 @@ December 27, 2026:
 - $15 of credit is bought, about $0.32 of it is spent, and the key's limit is $47.
 - The first practice run passed on setup D: 10 of 10 answers valid, 3.0 cents a question, no reply
   cut off, every reply at half price. The test post worked too.
-- The owner is setting up the cron-job.org timer.
+- The owner set up the cron-job.org timer. Its first four runs came 15 minutes apart, as planned.
+  They end right away while the switches are off.
 - The research limits went up afterwards. The real model hasn't run with them yet.
 
 Next comes a second practice run, about $1. **It needs the owner's yes.** Update this section as

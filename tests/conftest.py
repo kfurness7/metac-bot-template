@@ -19,7 +19,13 @@ from bot.tools.data import DataTool
 from bot.tools.markets import MarketTool
 from bot.tools.pages import PageReader
 from bot.tools.search import Searcher
-from tests.pretend import PretendBox, PretendBrowser, PretendExa, PretendOpenRouter
+from tests.pretend import (
+    PretendBox,
+    PretendBrowser,
+    PretendExa,
+    PretendOpenRouter,
+    PretendTavily,
+)
 from tests.pretend_github import PretendGitHub
 
 DAILY = "observation_date,X\n" + "\n".join(
@@ -105,6 +111,7 @@ class Stage:
     openrouter: PretendOpenRouter
     router: OpenRouter
     exa: PretendExa
+    tavily: PretendTavily
     browser: PretendBrowser
     box: PretendBox
     services: Services
@@ -114,8 +121,9 @@ class Stage:
 @pytest.fixture
 def stage(tmp_path, fake_clock) -> Callable:
     @asynccontextmanager
-    async def build(script: Callable, pages: dict | None = None, exa: bool = True) -> AsyncIterator[Stage]:
-        fake_openrouter, fake_exa = PretendOpenRouter(script), PretendExa()
+    async def build(script: Callable, pages: dict | None = None, exa: bool = True,
+                    tavily: bool = False) -> AsyncIterator[Stage]:  # fmt: skip
+        fake_openrouter, fake_exa, fake_tavily = PretendOpenRouter(script), PretendExa(), PretendTavily()
         page = "<html><title>Official page</title><body><p>" + "Plain facts here. " * 60 + "</p></body></html>"
         browser = PretendBrowser(
             pages if pages is not None else {"https://fred.stlouisfed.org/graph/": DAILY, "https://": page}
@@ -124,12 +132,16 @@ def stage(tmp_path, fake_clock) -> Callable:
         async with (
             TestServer(fake_openrouter.app()) as model_server,
             TestServer(fake_exa.app()) as exa_server,
+            TestServer(fake_tavily.app()) as tavily_server,
             aiohttp.ClientSession() as session,
         ):
             router = OpenRouter(
                 "test-key", session, str(model_server.make_url("/api/v1")), sleep=fake_clock.sleep
             )
-            searcher = Searcher(session, "exa-key" if exa else None, exa_url=str(exa_server.make_url("")))
+            searcher = Searcher(
+                session, "exa-key" if exa else None, "tavily-key" if tavily else None,
+                str(exa_server.make_url("")), str(tavily_server.make_url("")),
+            )  # fmt: skip
             searcher.retry_waits = (0, 0)
             services = Services(
                 searcher=searcher,
@@ -139,7 +151,7 @@ def stage(tmp_path, fake_clock) -> Callable:
                 python=box,  # type: ignore[arg-type]
                 work_dir=tmp_path / "work",
             )
-            yield Stage(fake_openrouter, router, fake_exa, browser, box, services, session)
+            yield Stage(fake_openrouter, router, fake_exa, fake_tavily, browser, box, services, session)
 
     return build
 

@@ -21,6 +21,7 @@ from bot.toolbox import Services
 OK, LOOK, FIX = "OK", "Worth a look", "**Fix this**"
 AUTOMATIC = ("run_bot_on_tournament.yaml", "review_bot.yaml")  # these start by themselves
 
+ANY_NEWS = "Federal Reserve interest rate decision"
 BREAK_OUT = """
 import os, socket
 found = []
@@ -69,6 +70,7 @@ class SetupCheck:
             ("OpenRouter key and limit", self._key),
             ("Half-price flex tier", self._flex),
             ("Web search (Exa)", self._search),
+            ("Backup search (Tavily)", self._backup_search),
             ("Reading a web page", self._page),
             ("FRED data", self._fred),
             ("Yahoo Finance data", self._yahoo),
@@ -152,10 +154,20 @@ class SetupCheck:
                     f"out per million tokens, up {found['uptime_1d']} of the last day")  # fmt: skip
 
     async def _search(self) -> Line:
-        found = await self.services.searcher.search("Federal Reserve interest rate decision", days_back=30)
-        cost = self.services.searcher.usage.free_credit_used
-        return Line("Web search (Exa)", OK if found else LOOK,
-                    f"{len(found)} results, using ${cost:.3f} of the free credit")  # fmt: skip
+        name, searcher = "Web search (Exa)", self.services.searcher
+        found = await searcher.search(ANY_NEWS, days_back=30)
+        if searcher.usage.backup_answers:
+            return Line(name, FIX, f"Only the backup answered. {', '.join(searcher.usage.problems)}")
+        return Line(name, OK if found else LOOK, f"{len(found)} results, using "
+                    f"${searcher.usage.free_credit_used:.3f} of the free credit")  # fmt: skip
+
+    async def _backup_search(self) -> Line:
+        name = "Backup search (Tavily)"
+        if not self.services.searcher.has_backup:
+            return Line(name, LOOK, "Not set up. It's free, needs no card, and takes over if Exa's "
+                        "free credit runs out in a busy month. Step 2 in README.md says how.")  # fmt: skip
+        found = await self.services.searcher.backup_search(ANY_NEWS)
+        return Line(name, OK if found else LOOK, f"{len(found)} results")
 
     async def _page(self) -> Line:
         page = await self.services.reader.read("https://www.federalreserve.gov/newsevents.htm")

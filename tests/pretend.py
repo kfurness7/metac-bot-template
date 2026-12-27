@@ -372,6 +372,45 @@ class PretendExa:
         return web.json_response({"results": [], "costDollars": {"total": 0.001}})
 
 
+class PretendTavily:
+    """The backup search service. `copies` holds the pages it can read, by address."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, dict]] = []
+        self.copies: dict[str, str] = {}
+        self.redirects: dict[str, str] = {}  # where an address really leads
+        self.status = 200
+
+    def app(self) -> web.Application:
+        app = web.Application()
+        app.router.add_post("/search", self._answer)
+        app.router.add_post("/extract", self._answer)
+        return app
+
+    async def _answer(self, request: web.Request) -> web.Response:
+        body, what = await request.json(), request.path.strip("/")
+        self.requests.append((what, body))
+        if self.status != 200:
+            return web.json_response({"detail": {"error": "no"}}, status=self.status)
+        if what == "extract":
+            have = [url for url in body["urls"] if url in self.copies]
+            return web.json_response(
+                {
+                    "results": [
+                        {"url": self.redirects.get(url, url), "raw_content": self.copies[url]}
+                        for url in have
+                    ],
+                    "failed_results": [
+                        {"url": url, "error": "no"} for url in body["urls"] if url not in have
+                    ],
+                }
+            )
+        places = ("https://backup.example.com/story", "https://www.metaculus.com/questions/1/")
+        return web.json_response(
+            {"results": [{"title": "Story", "url": url, "content": "Words."} for url in places]}
+        )
+
+
 class PretendBrowser:
     """Pages by address. Anything else is unreachable, like a site that refuses bots."""
 

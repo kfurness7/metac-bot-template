@@ -1,7 +1,7 @@
 """
 The page reader: opens one address and returns its text.
 
-It tries the site directly, then asks Exa for its saved copy if the site refuses or
+It tries the site directly, then asks Exa or Tavily for a copy if the site refuses or
 the page only works with JavaScript. Full text stays in memory so the guards can check
 that a quote really appears on the page.
 """
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from bot.tools.search import SearchError, Searcher
-from bot.tools.web import Browser, WebError, check_url
+from bot.tools.web import Browser, OffLimits, WebError, check_url
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +185,8 @@ class PageReader:
             result = await self._extract(page.url, page.content_type, page.body, page.charset)
             if len(result.text) >= 200:
                 return result
+        except OffLimits:  # it leads to a page we don't read, and so might any copy
+            raise
         except WebError as error:
             problem = str(error)
 

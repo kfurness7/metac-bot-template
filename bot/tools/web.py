@@ -31,6 +31,10 @@ class WebError(Exception):
     """The page couldn't be read. The message is safe to show the model."""
 
 
+class OffLimits(WebError):
+    """An address the bot won't open, so it mustn't get the page from anyone else either."""
+
+
 def is_public(address: str) -> bool:
     try:
         ip = ipaddress.ip_address(address.split("%")[0])
@@ -64,31 +68,35 @@ def on_blocked_site(url: str) -> bool:
     return any(host == site or host.endswith("." + site) for site in settings.BLOCKED_SITES)
 
 
+def refuse_blocked_site(url: str) -> None:
+    if on_blocked_site(url):
+        raise OffLimits("Metaculus pages can't be read, so use other sources")
+
+
 def check_url(url: str, allow_private: bool = False) -> str:
-    """Return a cleaned address, or raise WebError saying why it isn't allowed."""
+    """Return a cleaned address, or raise OffLimits saying why it isn't allowed."""
     url = url.strip().strip("<>\"'")
     if "://" not in url:
         url = "https://" + url
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"}:
-        raise WebError("only http and https pages can be read")
+        raise OffLimits("only http and https pages can be read")
     if not parts.hostname or parts.username or parts.password:
-        raise WebError("that isn't a normal web address")
-    if on_blocked_site(url):
-        raise WebError("Metaculus pages can't be read. Use other sources.")
+        raise OffLimits("that isn't a normal web address")
+    refuse_blocked_site(url)
     if not allow_private:
         try:
             port = parts.port
         except ValueError:
-            raise WebError("that isn't a normal web address") from None
+            raise OffLimits("that isn't a normal web address") from None
         if port not in {None, 80, 443, 8080, 8443}:
-            raise WebError("that port isn't allowed")
+            raise OffLimits("that port isn't allowed")
         host = parts.hostname.strip("[]")
         looks_numeric = host.replace(".", "").isdigit() or ":" in host or host.startswith("0x")
         if looks_numeric and not is_public(host):
-            raise WebError("that address isn't on the public internet")
+            raise OffLimits("that address isn't on the public internet")
         if "." not in host and ":" not in host:
-            raise WebError("that address isn't on the public internet")
+            raise OffLimits("that address isn't on the public internet")
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 

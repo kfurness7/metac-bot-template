@@ -36,7 +36,9 @@ logger = logging.getLogger(__name__)
 
 QUESTIONS = Path(__file__).with_name("questions.json")
 AT_ONCE = 4
-SEASON_ALLOWANCE = 0.13  # what a question gets at the start of a season
+# What bot/budget.py gives a question when the season starts, with about $39 of the $47 left
+# after practice and the rehearsal. So the cost here is what a season question will cost.
+SEASON_ALLOWANCE = 0.108
 
 NAMES = {
     "binary": "Yes or no",
@@ -197,10 +199,12 @@ class PracticeRun:
         if usage.wrong_tier:
             lines.append(f"- {usage.wrong_tier} flex request(s) were served at another tier.")
         lines += self._limits()
+        lines += self._work()
         search = self.services.searcher.usage
         lines.append(
             f"- Free search credit used: ${search.free_credit_used:.3f} for {search.searches} "
             f"searches and {search.pages} saved pages"
+            + (f". Tavily answered {search.backup_answers} of them." if search.backup_answers else "")
         )
         for problem, count in search.problems.items():
             lines.append(f"- Search problem ({count}x): {problem}")
@@ -262,6 +266,23 @@ class PracticeRun:
             f"- Tool calls refused at a limit: {f'{refused.total()} ({which})' if which else 'none'}",
         ]
 
+    def _work(self) -> list[str]:
+        """What an average question took. The cache is what keeps long research affordable."""
+        done = [row.outcome for row in self.rows if row.outcome]
+        turns = [turn for outcome in done for turn in outcome.turns if "tokens" in turn]
+        if not turns:
+            return []
+        tokens = sum((Counter(turn["tokens"]) for turn in turns), Counter())
+        calls = sum(entry["tool"] in TOOLS for outcome in done for entry in outcome.tools)
+        return [
+            f"- An average question took {len(turns) / len(done):.1f} replies and "
+            f"{calls / len(done):.1f} tool calls. The model read "
+            f"{tokens['input'] / len(done):,.0f} tokens, "
+            f"{tokens['cached'] / max(1, tokens['input']):.0%} of them cheaply from the cache, and "
+            f"wrote {tokens['output'] / len(done):,.0f}, "
+            f"{tokens['reasoning'] / max(1, tokens['output']):.0%} of them while thinking."
+        ]
+
     def _verdict(self) -> str:
         if not self.passed:
             return "**Not ready.** Send this page to Claude before going further."
@@ -269,13 +290,14 @@ class PracticeRun:
         if self.setup == "D" and self.average_cost > settings.SETUP_D_MAX_AVERAGE:
             return (
                 f"**Works, but too expensive.** {cents:.1f} cents is over the 11-cent limit for "
-                "setup D, so the plan is to switch to setup C and practice with that."
+                "setup D. Show this page to Claude. Either the research limits come down a little "
+                "or setup C takes over."
             )
         if self.all_ten and self.average_cost < settings.SPARE_MONEY_BELOW:
             return (
-                f"**Passed, with money to spare.** {cents:.1f} cents is under 9, so the plan is to "
-                "raise the search, page and tool-call limits until a question averages 10 to 11 "
-                "cents. Show this page to Claude. Nothing changes by itself."
+                f"**Passed, with money to spare.** {cents:.1f} cents is under 9, so part of the "
+                "budget would go unused. Show this page to Claude and decide what it should buy. "
+                "Nothing changes by itself."
             )
         return "**Passed.** Every answer is valid and the cost is within budget."
 

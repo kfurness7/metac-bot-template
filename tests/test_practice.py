@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -45,15 +46,17 @@ async def test_the_whole_run_passes_and_reports(stage, tmp_path, setup):
         assert "Replies cut off for length: 0 of " in page
         assert "Why research ended: it had enough (10)" in page
         assert "Tool calls refused at a limit: none" in page
+        assert re.search(r"took \d\.\d replies and \d\.\d tool calls\. The model read [\d,]{5,} tokens, "
+                         r"\d+% of them cheaply from the cache, and wrote [\d,]+, \d+% of them", page)  # fmt: skip
 
 
 @pytest.mark.parametrize(
     ("each_reply", "questions", "verdict"),
     [
-        (0.025, 10, "money to spare.** 7.5 cents is under 9"),
+        (0.025, 10, "money to spare.** 7.5 cents is under 9, so part of the budget would go unused"),
         (0.025, 1, "**Passed.**"),  # one question says too little to change the limits
         (0.033, 10, "**Passed.**"),
-        (0.040, 10, "switch to setup C"),
+        (0.040, 10, "too expensive.** 12.0 cents is over the 11-cent limit"),
     ],
 )
 async def test_the_average_cost_decides_what_comes_next(stage, tmp_path, each_reply, questions, verdict):
@@ -80,7 +83,9 @@ async def test_cut_off_replies_show_up_in_the_report(stage, tmp_path):
         assert "**Replies cut off for length: 2 of 5 (question 1)**" in trial.report()
 
 
-async def test_the_report_shows_which_limits_were_reached(stage, tmp_path):
+async def test_the_report_shows_which_limits_were_reached(stage, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "MAX_MODEL_CALLS", 12)  # so the money doesn't run out first
+
     def script(request, number):
         if request["tool_choice"] != "auto":
             return any_question_model(request, number)

@@ -40,6 +40,8 @@ NORMAL_IDLE_TIMEOUT = 180
 class ModelError(Exception):
     """Anything that stopped a model call from giving us an answer."""
 
+    cost = 0.0  # what the failed request may have been billed. Refusals are free.
+
 
 class Busy(ModelError):
     """Refused, overloaded, timed out or disconnected. Worth trying again."""
@@ -130,6 +132,11 @@ def _number(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if number >= 0 else None
+
+
+def rough_tokens(*text: Any) -> int:
+    """About how many tokens this comes to. English takes some 4 bytes a token."""
+    return len(json.dumps(text, ensure_ascii=False).encode()) // 4
 
 
 def to_error(status: int | None, body: Any, headers: Any = None) -> ModelError:
@@ -310,28 +317,36 @@ class OpenRouter:
         idle = FLEX_IDLE_TIMEOUT if lane.is_flex else NORMAL_IDLE_TIMEOUT
         started = time.monotonic()
         self.usage.calls += 1
+        accepted: list[dict] = []  # the request, once OpenRouter has taken it on
         try:
             async with asyncio.timeout(limit):
                 try:
                     body = await self._stream(
-                        self.build_request(lane, plain=self._plain, **parts), idle
+                        self.build_request(lane, plain=self._plain, **parts), idle, accepted
                     )
                 except BadRequest as error:
                     if self._plain:
                         raise
                     # Refused requests are free, so see if a simpler one gets through.
-                    body = await self._stream(self.build_request(lane, plain=True, **parts), idle)
+                    body = await self._stream(
+                        self.build_request(lane, plain=True, **parts), idle, accepted
+                    )
                     self._plain = True
                     self.usage.notes[f"optional settings refused: {str(error)[:60]}"] += 1
-        except TimeoutError:
-            # We hung up mid-answer, so OpenRouter may bill what was already produced.
-            self.usage.unknown_cost_calls += 1
-            raise Busy(f"no answer within {limit:.0f} seconds") from None
-        except (aiohttp.ClientError, ConnectionError, OSError) as error:
-            raise Busy(f"connection problem: {type(error).__name__}") from None
+        except (TimeoutError, aiohttp.ClientError, ConnectionError, OSError) as error:
+            if isinstance(error, TimeoutError):
+                died = Busy(f"no answer within {limit:.0f} seconds")
+            else:
+                died = Busy(f"connection problem: {type(error).__name__}")
+            if accepted:
+                # OpenRouter bills the text of a request that dies halfway at the full price.
+                self.usage.unknown_cost_calls += 1
+                sent = rough_tokens(accepted[-1]["instructions"], accepted[-1]["input"])
+                died.cost = sent * lane.input_price / 1e6
+            raise died from None
         return self._read_reply(lane, body, time.monotonic() - started)
 
-    async def _stream(self, request: dict, idle_timeout: float) -> dict:
+    async def _stream(self, request: dict, idle_timeout: float, accepted: list[dict]) -> dict:
         async with self._session.post(
             f"{self._base}/responses",
             json=request,
@@ -349,6 +364,7 @@ class OpenRouter:
                     body = {}
                 raise to_error(response.status, body, response.headers)
 
+            accepted.append(request)
             if "event-stream" not in response.headers.get("Content-Type", ""):
                 body = json.loads(await response.read())
                 if body.get("error") or body.get("status") == "failed":
@@ -373,13 +389,11 @@ class OpenRouter:
                     if kind in {"response.completed", "response.incomplete"}:
                         return event.get("response") or {}
                     if kind in {"response.failed", "error"}:
-                        self._count_failed_cost(event)
-                        raise to_error(None, event, response.headers)
-            raise Busy("the reply stopped before it was finished")
-
-    def _count_failed_cost(self, event: dict) -> None:
-        usage = (event.get("response") or {}).get("usage") or {}
-        self.usage.cost += _number(usage.get("cost")) or 0.0
+                        failed = to_error(None, event, response.headers)
+                        usage = (event.get("response") or {}).get("usage") or {}
+                        failed.cost = _number(usage.get("cost")) or 0.0
+                        raise failed
+            raise ConnectionError("the reply stopped before it was finished")
 
     def _read_reply(self, lane: Lane, body: dict, seconds: float) -> Reply:
         output = [item for item in body.get("output") or [] if isinstance(item, dict)]
@@ -446,11 +460,17 @@ class OpenRouter:
         lane: Lane,
         normal_lane: Lane | None,
         time_left: Callable[[], timedelta],
+        *,
+        max_output_tokens: int | Callable[[Lane], int],
+        charge: Callable[[float], None] = lambda cost: None,
         **parts: Any,
     ) -> Reply:
         """
         Ask on `lane`, retrying as needed. If `lane` is flex, wait and retry while
         there's more than an hour left, then switch to `normal_lane`.
+
+        `max_output_tokens` can be a function, because the normal price buys a shorter reply.
+        `charge` is told what failed requests cost, so the next try can allow for it.
         """
         flex_tries = normal_tries = 0
         while True:
@@ -465,9 +485,16 @@ class OpenRouter:
             if use_flex:
                 # A slow flex answer mustn't eat into the last hour by much.
                 allowed = (left - settings.FLEX_CUTOFF).total_seconds() + 300
+            room = max_output_tokens(current) if callable(max_output_tokens) else max_output_tokens
             try:
-                return await self.ask_once(current, timeout=allowed, **parts)
-            except Busy as error:
+                return await self.ask_once(
+                    current, timeout=allowed, max_output_tokens=room, **parts
+                )
+            except ModelError as error:
+                self.usage.cost += error.cost
+                charge(error.cost)
+                if not isinstance(error, Busy):
+                    raise
                 if current.is_flex:
                     self.usage.flex_refused += 1
                     if await self._flex_is_gone(current):

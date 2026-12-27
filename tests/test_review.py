@@ -93,6 +93,16 @@ async def test_a_normal_week(desk):
         assert len(saved) == 5 and sorted(reviews[1]["question_ids"]) == [5001, 5002, 5003]
 
 
+async def test_a_second_try_doesnt_count_as_a_second_question(desk):
+    """Its cost already includes the first try's."""
+    async with desk() as (metaculus, s, review, folder):
+        log = Logbook(folder / "logs" / "a.enc", SECRETS)
+        earlier = datetime.now(timezone.utc) - timedelta(days=2, minutes=6)
+        log.add(record(1, 0.3, headline=None, cost=0.03, time=earlier.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        log.add(record(1, 0.3))
+        assert "last 7 days: 1, at 9.0 cents each" in await review().go()
+
+
 async def test_causes_add_up_over_the_weeks(desk):
     async with desk() as (metaculus, s, review, folder):
         metaculus.add(1, "x")

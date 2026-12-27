@@ -36,8 +36,8 @@ RESEARCH_TOOLS = (SEARCH, READ, DATA, MARKETS)
 LIMITS = {
     SEARCH: settings.MAX_SEARCHES,
     READ: settings.MAX_PAGES,
-    DATA: 4,
-    MARKETS: 2,
+    DATA: settings.MAX_DATA_LOOKUPS,
+    MARKETS: settings.MAX_MARKET_LOOKUPS,
     PYTHON: settings.MAX_PYTHON_RUNS,
 }
 
@@ -135,10 +135,13 @@ def tool_forms(question: Question) -> dict[str, dict]:
 
 @dataclass
 class ToolBox:
+    """What one question may use, and has used and found so far. All its tries share one."""
+
     question: Question
     services: Services
     limits: dict[str, int] = field(default_factory=lambda: dict(LIMITS))
     max_calls: int = settings.MAX_TOOL_CALLS
+    cost: float = 0.0  # of the model's replies, in dollars
 
     def __post_init__(self) -> None:
         self.evidence = Evidence()

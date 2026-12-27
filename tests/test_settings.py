@@ -47,10 +47,18 @@ def test_every_lane_has_a_ceiling_and_flex_is_the_cheap_one():
     assert settings.SOL_FLEX.max_output_price < settings.SOL_NORMAL.output_price
 
 
-def test_the_bot_is_told_to_use_fewer_tools_than_it_may():
+def test_the_bot_is_told_how_much_its_plan_lets_it_research():
     """What it's told decides how much it researches, so the two have to go up together."""
-    assert f"Most questions need {settings.USUAL_TOOL_CALLS} tool calls" in prompts.INSTRUCTIONS
-    assert int(settings.USUAL_TOOL_CALLS.split()[-1]) < settings.MAX_TOOL_CALLS
+    full = prompts.instructions(make_plan(0.108, "D").max_tool_calls)
+    assert f"Most questions need {settings.USUAL_TOOL_CALLS} tool calls" in full
+    least, most = (int(number) for number in settings.USUAL_TOOL_CALLS.split(" to "))
+    assert least < most < settings.MAX_TOOL_CALLS
+    steps = settings.MAX_MODEL_CALLS - 4
+    assert most / steps < 2  # in the first practice run it made about 2 calls a step
+
+    small = prompts.instructions(make_plan(0.06, "D").max_tool_calls)
+    assert "only 8 tool calls" in small and settings.USUAL_TOOL_CALLS not in small
+    assert "How much to look up" not in prompts.instructions()  # for models with nothing to look up
 
 
 def test_the_longest_reply_has_time_to_arrive():

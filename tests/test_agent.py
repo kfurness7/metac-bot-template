@@ -8,12 +8,12 @@ from datetime import timedelta
 import pytest
 
 from bot import clock, curves, settings
-from bot.agent import BACKUP_COST, Forecaster, Outcome, Shared
+from bot.agent import BACKUP_COST, BACKUP_EVIDENCE, Forecaster, Outcome, Shared
 from bot.budget import make_plan
 from bot.openrouter import OutOfCredit
 from bot.practice.run import load_questions
 from bot.question import BINARY, CHOICE, Question
-from bot.toolbox import ToolBox
+from bot.toolbox import LIMITS, ToolBox
 from tests.pretend import (
     FLEX_LISTING,
     Failure,
@@ -27,21 +27,26 @@ from tests.pretend import (
 
 
 async def forecast(stage, question: Question, setup: str = "D", allowance: float = 0.12,
-                   shared: Shared | None = None) -> tuple[Outcome, ToolBox]:  # fmt: skip
-    box = ToolBox(question, stage.services)
+                   shared: Shared | None = None, box: ToolBox | None = None
+                   ) -> tuple[Outcome, ToolBox]:  # fmt: skip
+    box = box or ToolBox(question, stage.services)
     shared = shared or Shared(stage.router)
     outcome = await Forecaster(question, shared, box, make_plan(allowance, setup)).run()
     return outcome, box
 
 
-def use_all_the_room(stage, which: set[int] | None = None) -> None:
-    """Makes replies as long, and as dear, as each request allows. All of them, or just some."""
+def use_all_the_room(stage, which: set[int] | range | None = None) -> None:
+    """
+    Makes replies as dear as each request allows: as long as they may be, with none of the text
+    cached. All of them, or just some, and then the others cost next to nothing.
+    """
     real = stage.router._read_reply
 
     def read(lane, body, seconds):
-        if which is None or len(stage.openrouter.requests) in which:
-            room = stage.openrouter.requests[-1]["max_output_tokens"]
-            body["usage"]["cost"] = 0.012 * lane.input_price + room * lane.output_price / 1e6
+        sent, room = body["usage"]["input_tokens"], stage.openrouter.requests[-1]["max_output_tokens"]
+        body["usage"]["cost"] = (sent * lane.input_price + room * lane.output_price) / 1e6
+        if which is not None and len(stage.openrouter.requests) not in which:
+            body["usage"]["cost"] = 0.001
         return real(lane, body, seconds)
 
     stage.router._read_reply = read
@@ -165,6 +170,108 @@ async def test_cost_cap_holds_when_every_reply_is_as_long_as_allowed(
         outcome, _ = await forecast(s, question, setup)
         assert outcome.forecast is None
         assert settings.HARD_STOP_COST < outcome.cost < settings.MOST_ONE_QUESTION_CAN_COST
+
+
+LONG_PAGE = f"<html><title>Report</title><body><p>{'A figure for every month. ' * 900}</p></body></html>"
+LUNA = settings.LUNA_NORMAL.model
+
+
+@pytest.mark.parametrize("cheap", [0, 3, 6, 9, 12])  # after this many, nothing is cached any more
+@pytest.mark.parametrize("flex", ["works", "stops", "dies", "never"])
+@pytest.mark.parametrize("luna_answers", [True, False])
+async def test_not_even_long_research_can_break_the_maximum(
+    stage, questions, monkeypatch, cheap, flex, luna_answers
+):
+    """
+    The dearest there is: 45 full pages, replies as long as allowed, a cache that stops working
+    at the worst moment, and a main model that never answers. The normal price costs double.
+    Without an answer there's a second try, and the maximum is for both together.
+    """
+    monkeypatch.setitem(LIMITS, "read_page", settings.MAX_TOOL_CALLS)
+    hours = 0.9 if flex == "never" else 3
+    question = replace(questions[BINARY], close_time=clock.utc_now() + timedelta(hours=hours))
+
+    def script(request, number):
+        if number > cheap and request.get("service_tier") == "flex" and flex != "works":
+            return flex_busy() if flex == "stops" else Failure(hang_up=True)
+        if luna_answers and request["model"] == LUNA:
+            return [call("submit_forecast", answer_for(question), number)]
+        return [
+            call("read_page", {"url": f"https://a{number}-{n}.example.com/", "find": ""}, 10 * number + n)
+            for n in range(5)
+        ]
+
+    async with stage(script, pages={"https://": LONG_PAGE}) as s:
+        use_all_the_room(s, range(cheap + 1, 1000))
+        outcome, box = await forecast(s, question)
+        assert (outcome.forecast is not None) == luna_answers
+        if luna_answers:  # there's always money left for the last one
+            assert "Luna" in outcome.how
+        else:
+            first = outcome.cost
+            outcome, _ = await forecast(s, question, box=box)
+            assert outcome.cost > first and outcome.forecast is None
+        assert outcome.cost <= settings.MOST_ONE_QUESTION_CAN_COST
+        assert s.router.usage.cost == pytest.approx(outcome.cost)
+
+
+async def test_the_normal_price_leaves_less_room_for_the_same_reply(stage, questions):
+    """Flex can stop answering halfway through a question."""
+    question = questions[BINARY]
+    steady = careful_model(question)
+
+    def script(request, number):
+        return flex_busy() if number > 1 and request.get("service_tier") else steady(request, number)
+
+    async with stage(script) as s:
+        outcome, _ = await forecast(s, question)
+        check_valid(question, outcome)
+        lengths = [r["max_output_tokens"] for r in s.openrouter.requests]
+        assert lengths[0] == settings.MAX_OUTPUT_TOKENS
+        assert lengths[-1] * settings.SOL_NORMAL.output_price / 1e6 < settings.HARD_STOP_COST
+
+
+async def test_dead_requests_count_towards_the_question(stage, questions):
+    question = questions[BINARY]
+    steady = careful_model(question)
+    async with stage(lambda r, n: Failure(hang_up=True) if n == 2 else steady(r, n)) as s:
+        outcome, _ = await forecast(s, question)
+        check_valid(question, outcome)
+        assert outcome.how == "setup D"
+        assert outcome.cost > sum(turn["cost"] for turn in outcome.turns) + 0.001
+        assert outcome.cost == pytest.approx(s.router.usage.cost)
+
+
+async def test_guidance_fits_the_plan(stage, questions):
+    question = questions[BINARY]
+    for allowance, told in ((0.108, settings.USUAL_TOOL_CALLS), (0.06, "only 8 tool calls")):
+        async with stage(careful_model(question)) as s:
+            await forecast(s, question, allowance=allowance)
+            assert told in s.openrouter.requests[0]["instructions"]
+
+
+async def test_backups_see_the_official_page_however_long_the_research_was(stage, questions):
+    question = questions[BINARY]
+    steady = careful_model(question)
+    official = question.named_sources()[0]
+    pages = {official: "<p>" + "The official count stands at 41. " * 60 + "</p>", "https://": LONG_PAGE}
+
+    def script(request, number):
+        if request["model"] == settings.GEMINI_BACKUP.model:
+            return steady(request, number)
+        if number > 3:
+            return Failure(400, {"error": {"code": 400, "message": "broken"}})
+        return [call("read_page", {"url": f"https://a{number}-{n}.example.com/", "find": ""}, 10 * number + n)
+                for n in range(4)]  # fmt: skip
+
+    async with stage(script, pages=pages) as s:
+        outcome, box = await forecast(s, question)
+        check_valid(question, outcome)
+        assert "Gemini" in outcome.how and box.used["read_page"] == 12
+        shown = s.openrouter.requests[-1]["input"][0]["content"][0]["text"]
+        assert "The official count stands at 41." in shown
+        assert "https://a3-3.example.com/" in shown and "https://a1-0.example.com/" not in shown
+        assert len(shown) < BACKUP_EVIDENCE + 8_000
 
 
 async def test_a_cut_off_reply_doesnt_end_the_research(stage, questions):

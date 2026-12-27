@@ -59,6 +59,7 @@ class _Progress:
     question: Question
     checked: bool = False  # made sure an earlier run didn't already answer it
     paid_tries: int = 0
+    box: ToolBox | None = None  # what the tries share: the money, the limits and the finds
     outcome: Outcome | None = None
     sent: bool = False  # tried to post it, whether or not that seemed to work
     posted: bool = False
@@ -342,7 +343,8 @@ class LiveRun:
         )
         if plan.setup == "LEAN":
             self.report.problem("The budget is running low, so the bot is using its cheapest setup.")
-        box = ToolBox(question, self.services)
+        box = progress.box = progress.box or ToolBox(question, self.services)
+        box.question = question
         self.budget.promise(question.question_id, plan)
         reason = "no model gave a valid answer"
         try:

@@ -1,9 +1,9 @@
 """
-Web search. Exa's free monthly credit pays for it.
+Web search, and copies of pages that refuse the bot. Exa's free monthly credit pays for it.
 
-Tavily's free plan is built in but asleep: it's only used if the owner adds a
-TAVILY_API_KEY secret, and then only when Exa can't answer. Neither service has a
-payment card, so neither can ever charge money.
+Tavily's free plan is the backup for both. It needs a TAVILY_API_KEY secret, and it's only
+asked when Exa can't answer. Neither service has a payment card, so neither can ever
+charge money.
 """
 
 from __future__ import annotations
@@ -12,13 +12,14 @@ import asyncio
 import json
 import logging
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import aiohttp
 
 from bot import settings
-from bot.tools.web import on_blocked_site
+from bot.tools.web import on_blocked_site, refuse_blocked_site
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ EXA_URL = "https://api.exa.ai"
 TAVILY_URL = "https://api.tavily.com"
 RESULTS = 7
 EXCERPT_CHARACTERS = 800
+PAGE_CHARACTERS = 60_000
+SITES = {"Exa": "exa.ai", "Tavily": "tavily.com"}
 
 
 class SearchError(Exception):
@@ -34,6 +37,10 @@ class SearchError(Exception):
 
 class SearchSpent(SearchError):
     """The free credit is used up, or the key isn't accepted."""
+
+
+class NoCopy(SearchError):
+    """The service works, but it has no copy of this page."""
 
 
 @dataclass
@@ -48,7 +55,8 @@ class Result:
 class SearchUsage:
     searches: int = 0
     pages: int = 0
-    free_credit_used: float = 0.0
+    free_credit_used: float = 0.0  # Exa's, in dollars
+    backup_answers: int = 0  # searches and pages that came from Tavily
     problems: Counter = field(default_factory=Counter)
 
 
@@ -68,25 +76,36 @@ class Searcher:
         self._tavily_key = tavily_key
         self._exa_url = exa_url.rstrip("/")
         self._tavily_url = tavily_url.rstrip("/")
-        self._exa_spent = False
-        self._exa_problem = ""
+        self._spent: dict[str, str] = {}  # services that are no use for the rest of this run
         self._at_once = asyncio.Semaphore(4)
         self.usage = SearchUsage()
 
     @property
+    def has_backup(self) -> bool:
+        return bool(self._tavily_key)
+
+    @property
     def trouble(self) -> str | None:
         """What the owner should know, or None if search is fine."""
-        if not self._exa_spent or self._tavily_key:
+        have = {"Exa": self._exa_key, "Tavily": self._tavily_key}
+        names = [name for name, key in have.items() if key]
+        works = any(name not in self._spent for name in names)
+        without = "forecasts go out without web search"
+        for name in names:
+            if "accepted" in self._spent.get(name, ""):
+                return (
+                    f"{name} doesn't accept the {name.upper()}_API_KEY secret, so "
+                    f"{'there is less free search to go round' if works else without}. Copy the "
+                    f"key from {SITES[name]} again and update the secret."
+                )
+        if works or not names:
             return None
-        if "accepted" in self._exa_problem:
-            return (
-                "Exa doesn't accept the EXA_API_KEY secret, so forecasts go out without web "
-                "search. Copy the key from exa.ai again and update the secret."
-            )
+        advice = "" if self._tavily_key else (
+            " A free Tavily key, saved as the TAVILY_API_KEY secret, fills the gap."
+        )  # fmt: skip
         return (
-            "Exa's free search credit is used up, so forecasts go out without web search until it "
-            "refills next month. A free Tavily key, saved as the TAVILY_API_KEY secret, fills the "
-            "gap."
+            f"The free search credit at {' and '.join(names)} is used up, so {without} until it "
+            f"refills next month.{advice}"
         )
 
     async def search(
@@ -104,32 +123,51 @@ class Searcher:
         query = " ".join(query.split())[:400]
         if not query:
             raise SearchError("the search was empty")
-        problem = "search isn't set up"
-        if self._exa_key and not self._exa_spent:
-            try:
-                return await self._exa(query, days_back, site, as_of)
-            except SearchSpent as error:
-                self._exa_spent = True
-                problem = self._exa_problem = str(error)
-            except SearchError as error:
-                problem = str(error)
-            self.usage.problems[f"Exa: {problem}"] += 1
-            logger.warning("Exa search failed: %s", problem)
-        if self._tavily_key:
-            try:
-                return await self._tavily(query, days_back, site, as_of)
-            except SearchError as error:
-                problem = str(error)
-                self.usage.problems[f"Tavily: {problem}"] += 1
-        raise SearchError(problem)
+        return await self._either(
+            lambda: self._exa(query, days_back, site, as_of),
+            lambda: self._tavily(query, days_back, site, as_of),
+        )
 
     async def saved_copy(self, url: str) -> Result:
-        """Exa's saved copy of a page, for sites that refuse us."""
-        if not self._exa_key or self._exa_spent:
-            raise SearchError("saved copies aren't available")
+        """A search service's copy of a page, for sites that refuse us."""
+        copy = await self._either(lambda: self._exa_page(url), lambda: self._tavily_page(url))
+        refuse_blocked_site(copy.url)  # they follow redirects by themselves
+        return copy
+
+    async def backup_search(self, query: str) -> list[Result]:
+        """Only Tavily, so the setup check can test it while Exa works."""
+        return await self._tavily(query, None, None, None)
+
+    async def _either(self, exa: Callable[[], Awaitable], tavily: Callable[[], Awaitable]):
+        """Ask Exa, then Tavily if the owner added its key."""
+        problem = "search isn't set up"
+        services = (("Exa", self._exa_key, exa), ("Tavily", self._tavily_key, tavily))
+        for name, key, ask in services:
+            if not key:
+                continue
+            if name in self._spent:
+                problem = self._spent[name]
+                continue
+            try:
+                found = await ask()
+            except NoCopy as error:
+                problem = str(error)
+                continue
+            except SearchError as error:
+                problem = str(error)
+                if isinstance(error, SearchSpent):
+                    self._spent[name] = problem
+                self.usage.problems[f"{name}: {problem}"] += 1
+                logger.warning("%s failed: %s", name, problem)
+                continue
+            self.usage.backup_answers += name == "Tavily"
+            return found
+        raise SearchError(problem)
+
+    async def _exa_page(self, url: str) -> Result:
         body = await self._post(
             f"{self._exa_url}/contents",
-            {"urls": [url], "text": {"maxCharacters": 60_000}},
+            {"urls": [url], "text": {"maxCharacters": PAGE_CHARACTERS}},
             {"x-api-key": self._exa_key},
         )
         self._count(body, pages=1)
@@ -141,7 +179,23 @@ class Searcher:
                     text=item["text"],
                     published=(item.get("publishedDate") or "")[:10] or None,
                 )
-        raise SearchError("there's no saved copy")
+        raise NoCopy("there's no saved copy")
+
+    async def _tavily_page(self, url: str) -> Result:
+        body = await self._post(
+            f"{self._tavily_url}/extract",
+            {"urls": [url], "extract_depth": "basic", "format": "text"},
+            {"Authorization": f"Bearer {self._tavily_key}"},
+        )
+        for item in body.get("results") or []:
+            if item.get("raw_content"):
+                self.usage.pages += 1
+                return Result(
+                    title=item.get("title") or "",
+                    url=item.get("url") or url,
+                    text=item["raw_content"][:PAGE_CHARACTERS],
+                )
+        raise NoCopy("there's no saved copy")
 
     async def _exa(self, query, days_back, site, as_of) -> list[Result]:
         request: dict = {

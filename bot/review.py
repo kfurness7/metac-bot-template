@@ -273,9 +273,10 @@ class WeeklyReview:
         turns = [t for r in recent for t in r.get("turns") or [] if "cost" in t]
         flex = sum(t.get("tier") == "flex" for t in turns)
         if recent:
-            average = sum(r["cost"] for r in recent) / len(recent)
+            costs = {r["question_id"]: r["cost"] for r in recent}  # a second try's has the first's
+            average = sum(costs.values()) / len(costs)
             lines.append(
-                f"Questions answered in the last 7 days: {len(recent)}, at "
+                f"Questions answered in the last 7 days: {len(costs)}, at "
                 f"{100 * average:.1f} cents each."
             )
             lines.append(f"Model replies at half price (flex): {flex} of {len(turns)}.")

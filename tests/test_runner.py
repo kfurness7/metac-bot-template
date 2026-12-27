@@ -210,6 +210,29 @@ async def test_a_hopeless_question_costs_a_limited_amount(live, fake_clock):
         assert not metaculus.forecasts
 
 
+async def test_a_second_try_goes_on_from_the_first(live, fake_clock, tmp_path):
+    """With what that one found, and only the money it left. The maximum is per question."""
+
+    def script(request, number):
+        if fake_clock.ahead > timedelta(minutes=5):  # by then the trouble is over
+            return quick_model(request, number)
+        if number > 1:
+            return Failure(400, {"error": {"code": 400, "message": "nope"}})
+        return [call("read_page", {"url": "https://figures.example.com/", "find": ""}, number)]
+
+    async with live(script) as (metaculus, s, new_run):
+        metaculus.add(1, SEASON)
+        report = await new_run().go()
+        assert report.answered == [5001]
+        first, second = [r for r in read_log(tmp_path / "0.log", SECRETS) if r["type"] == "forecast"]
+        assert first["headline"] is None and second["headline"]
+        assert first["cost"] > 0
+        assert second["cost"] == pytest.approx(first["cost"] + second["turns"][0]["cost"], abs=1e-5)
+        shown = s.openrouter.requests[-1]["input"][0]["content"][0]["text"]
+        assert "https://figures.example.com/" in shown
+        assert sum(tool["tool"] == "head_start" for tool in second["tools"]) == 1
+
+
 async def test_out_of_credit_stops_at_once_and_says_so(live, fake_clock):
     async with live() as (metaculus, s, new_run):
         metaculus.add(1, SEASON)
@@ -325,7 +348,7 @@ async def test_the_owner_hears_when_search_or_python_stops_working(live):
         report = await new_run().go()
         assert len(report.answered) == 1  # the forecast still goes out
         told = " ".join(report.problems)
-        assert "free search credit is used up" in told and "Python box couldn't be started" in told
+        assert "free search credit at Exa is used up" in told and "Python box couldn't be started" in told
         assert not report.serious
 
 

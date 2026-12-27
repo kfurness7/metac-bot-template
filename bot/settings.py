@@ -129,8 +129,8 @@ GEMINI_BACKUP = Lane(
 #    goes away or D averages more than SETUP_D_MAX_AVERAGE in the practice run.
 
 SETUP_D_MAX_AVERAGE = 0.11
-# The owner's rule: if the ten practice questions average less than this, raise the limits
-# below on searches, pages and tool calls until they average 10 to 11 cents.
+# The owner wants questions to average 10 to 11 cents. If the ten practice questions average
+# less than this, money is left over, and the owner decides what it should buy.
 SPARE_MONEY_BELOW = 0.09
 
 # --------------------------------------------------------------------------
@@ -156,17 +156,24 @@ RUSH_WINDOW = timedelta(minutes=8)
 # Limits per question
 # --------------------------------------------------------------------------
 
-USUAL_TOOL_CALLS = "3 to 7"  # what the bot is told most questions need; raise it with the limits
-MAX_TOOL_CALLS = 14  # the spec's bots allow 60; ours are paid for out of $50
-MAX_MODEL_CALLS = 14
-MAX_SEARCHES = 5
-MAX_PAGES = 6
-MAX_PYTHON_RUNS = 6
+# What the bot is told most questions need. This decides how much it researches, because it
+# stops when it feels it has enough. In the first practice run it was told 3 to 7 and used
+# about 8, at 3 cents a question. About 33 come to 10 or 11 cents.
+USUAL_TOOL_CALLS = "25 to 35"
+MAX_TOOL_CALLS = 45  # the spec's bots allow 60
+MAX_MODEL_CALLS = 28  # research gets all but the last 4
+MAX_SEARCHES = 14
+MAX_PAGES = 18
+MAX_PYTHON_RUNS = 10
+MAX_DATA_LOOKUPS = 6
+MAX_MARKET_LOOKUPS = 3
 RESEARCH_STOP_COST = 0.10  # past this, the model must answer with what it has
 HARD_STOP_COST = 0.16  # past this, the main model may only still hand in its answer
 ANSWER_EXTRA = 0.3  # and that answer may go this share past the hard stop
 ABSOLUTE_STOP_COST = 0.24  # past this, only the cheapest backup may still answer
-MOST_ONE_QUESTION_CAN_COST = 0.32  # main model and every backup failing, checked by a test
+# No request goes out if it could take a question past this, backups and a second try included.
+# A test checks the dearest case there is: long research, no cache, dead requests, no answer.
+MOST_ONE_QUESTION_CAN_COST = 0.32
 # Per model reply, thinking included. OpenAI advises leaving room for 25,000. A reply this
 # long costs 12 cents on flex, so the hard stop allows less once a question has cost 4 cents.
 MAX_OUTPUT_TOKENS = 24_000
@@ -203,7 +210,7 @@ EVEN_SHARE = 0.02  # share spread evenly over the whole range (Metaculus require
 MAX_QUESTIONS_AT_ONCE = 6
 POLL_SECONDS = 180  # while working, look for newly opened questions this often
 MAX_RUN_TIME = timedelta(minutes=200)  # then finish up, and let a fresh run take over
-MAX_ATTEMPTS = 2  # paid tries per question. Each already includes the backup models.
+MAX_ATTEMPTS = 2  # tries per question, backup models included. They share its maximum cost.
 RETRY_AFTER = timedelta(minutes=5)
 BOT_USER_AGENT = "Mozilla/5.0 (compatible; forecasting-research-bot/1.0)"
 

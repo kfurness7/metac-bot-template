@@ -16,11 +16,11 @@ from tests.pretend import PretendMetaculus
 def checked(stage, monkeypatch):
     monkeypatch.setattr("forecasting_tools.util.misc.time.sleep", lambda _: None)
 
-    async def go(change=lambda s: None, box="LOCKED", season=None) -> dict:
+    async def go(change=lambda s: None, box="LOCKED", season=None, tavily=False) -> dict:
         metaculus = PretendMetaculus()
         if season:
             metaculus.add(1, settings.SEASON_ID, **season)
-        async with stage(lambda *_: []) as s, TestServer(metaculus.app()) as server:
+        async with stage(lambda *_: [], tavily=tavily) as s, TestServer(metaculus.app()) as server:
             async def run(code):
                 return BoxResult(box)
 
@@ -51,6 +51,23 @@ async def test_a_good_setup(checked, monkeypatch):
 
 async def test_missing_secrets_are_named(checked):
     assert "EXA_API_KEY" in (await checked())["Secrets"].detail
+
+
+async def test_each_search_service_is_checked_by_itself(checked):
+    exa, tavily = "Web search (Exa)", "Backup search (Tavily)"
+    lines = await checked()
+    assert lines[exa].result == OK
+    assert lines[tavily].result == LOOK and "README.md" in lines[tavily].detail
+
+    lines = await checked(tavily=True)
+    assert lines[exa].result == lines[tavily].result == OK
+
+    # A backup that works mustn't hide that the main one doesn't, or the other way round.
+    lines = await checked(lambda s: setattr(s.exa, "status", 401), tavily=True)
+    assert lines[exa].result == FIX and "the key wasn't accepted" in lines[exa].detail
+    assert lines[tavily].result == OK
+    lines = await checked(lambda s: setattr(s.tavily, "status", 401), tavily=True)
+    assert lines[exa].result == OK and lines[tavily].result == FIX
 
 
 LATER = {"status": "upcoming", "opened": -48, "hours": 51}

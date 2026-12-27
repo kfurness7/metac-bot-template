@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from itertools import cycle
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
+from bot import settings
 from bot.question import BINARY
 from bot.toolbox import ToolBox
 from bot.tools.data import DataError
-from bot.tools.pages import ReadPage
+from bot.tools.pages import PageReader, ReadPage
 from bot.tools.search import SearchError
 from bot.tools.web import Browser, WebError, check_url, is_public
 
@@ -57,18 +61,31 @@ async def test_a_name_that_points_inside_is_refused():
             await browser.get("http://localhost.localdomain/")
 
 
-async def test_redirects_are_checked_too():
-    from aiohttp import web
-    from aiohttp.test_utils import TestServer
-
+async def test_redirects_are_checked_too(stage):
     async def bounce(_):
         raise web.HTTPFound("https://www.metaculus.com/questions/1/")
 
     app = web.Application()
     app.router.add_get("/", bounce)
-    async with TestServer(app) as server, Browser(allow_private=True) as browser:
-        with pytest.raises(WebError, match="Metaculus"):
-            await browser.get(str(server.make_url("/")))
+    async with stage(lambda *_: [], tavily=True) as s, TestServer(app) as server:
+        address = str(server.make_url("/"))
+        s.tavily.copies[address] = "The community says 63%. " * 20
+        async with Browser(allow_private=True) as browser:
+            with pytest.raises(WebError, match="Metaculus"):
+                await browser.get(address)
+            with pytest.raises(WebError, match="Metaculus"):
+                await PageReader(browser, s.services.searcher).read(address)
+        assert not s.exa.requests and not s.tavily.requests  # nor does anyone else fetch it
+
+
+async def test_a_copy_that_comes_from_metaculus_is_dropped(stage, questions):
+    """The site refuses the bot, so only the search service sees where it leads."""
+    address = "https://short.example.com/x"
+    async with stage(lambda *_: [], pages={}, tavily=True) as s:
+        s.tavily.copies[address] = "The community says 63%. " * 20
+        s.tavily.redirects[address] = "https://www.metaculus.com/questions/1/"
+        shown = await ToolBox(questions[BINARY], s.services).use("read_page", {"url": address})
+        assert shown == "Didn't work: Metaculus pages can't be read, so use other sources."
 
 
 async def test_search_hides_metaculus_and_later_news(stage, questions):
@@ -88,7 +105,57 @@ async def test_spent_search_credit_is_noticed_and_not_retried(stage):
             with pytest.raises(SearchError, match="used up|isn't set up"):
                 await s.services.searcher.search("storm")
         assert len(s.exa.requests) == 1
-        assert "credit is used up" in s.services.searcher.trouble
+        assert "credit at Exa is used up" in s.services.searcher.trouble
+        assert "TAVILY_API_KEY" in s.services.searcher.trouble
+
+
+async def test_tavily_takes_over_when_exas_credit_is_used_up(stage):
+    page = "https://refuses.example.com/data"
+    async with stage(lambda *_: [], pages={}, tavily=True) as s:
+        s.exa.status = 402
+        s.tavily.copies[page] = "The official figure is 41. " * 20
+        searcher = s.services.searcher
+        when = datetime(2026, 9, 1, tzinfo=timezone.utc)
+        found = await searcher.search("storm", days_back=30, site="a.gov", as_of=when)
+        assert [r.url for r in found] == ["https://backup.example.com/story"]
+        sent = s.tavily.requests[0][1]
+        assert (sent["start_date"], sent["end_date"]) == ("2026-08-02", "2026-09-01")
+        assert sent["include_domains"] == ["a.gov"] and sent["search_depth"] == "basic"
+        read = await s.services.reader.read(page)
+        assert "figure is 41" in read.text and read.via == "saved copy"
+        assert len(s.exa.requests) == 1  # it isn't asked again
+        assert searcher.usage.backup_answers == 2
+        assert searcher.trouble is None  # nothing for the owner to do
+
+        s.tavily.status = 432
+        with pytest.raises(SearchError, match="used up"):
+            await searcher.search("storm")
+        assert "credit at Exa and Tavily is used up" in searcher.trouble
+        assert "TAVILY_API_KEY" not in searcher.trouble
+
+
+async def test_a_page_exa_has_no_copy_of_is_looked_up_at_tavily(stage):
+    page = "https://refuses.example.com/data"
+    async with stage(lambda *_: [], pages={}, tavily=True) as s:
+        with pytest.raises(WebError, match="403"):
+            await s.services.reader.read(page)
+        s.tavily.copies[page] = "Plain facts. " * 30
+        assert (await s.services.reader.read(page)).text.startswith("Plain facts.")
+        assert [what for what, _ in s.exa.requests] == ["contents", "contents"]
+        assert not s.services.searcher.usage.problems  # having no copy isn't a fault
+
+
+@pytest.mark.parametrize("wrong", ["exa", "tavily"])
+async def test_a_wrong_search_key_is_reported_even_if_the_other_works(stage, wrong):
+    async with stage(lambda *_: [], tavily=True) as s:
+        s.exa.status, s.tavily.status = (401, 200) if wrong == "exa" else (500, 401)
+        try:
+            await s.services.searcher.search("storm")
+        except SearchError:
+            assert wrong == "tavily"
+        trouble = s.services.searcher.trouble
+        assert f"accept the {wrong.upper()}_API_KEY secret" in trouble
+        assert "less free search" in trouble and f"{wrong}." in trouble
 
 
 async def test_tools_have_limits_and_never_raise(stage, questions):
@@ -97,17 +164,18 @@ async def test_tools_have_limits_and_never_raise(stage, questions):
         assert "no tool called" in await box.use("rm_rf", "{}")
         assert "isn't valid" in await box.use("web_search", '{"query": "cut o')
         assert "there's no source" in await box.use("read_page", {"url": "S99", "find": ""})
-        for _ in range(8):
+        for _ in range(settings.MAX_SEARCHES + 2):
             await box.use("web_search", {"query": "x", "days_back": 0, "site": ""})
         assert "as often as allowed" in await box.use("web_search", {"query": "x"})
-        assert box.used["web_search"] == 5
-        while box.calls_left:
-            await box.use(["run_python", "read_page", "get_data", "market_prices"][box.calls_left % 4],
-                          {"code": "1", "url": "https://a.gov/", "source": "fred", "id": "X", "query": "q"})  # fmt: skip
-            if sum(box.used.values()) >= 13:
-                break
+        assert box.used["web_search"] == settings.MAX_SEARCHES and box.refused["web_search"] == 3
         s.services.python.run = None  # broken on purpose
         assert "Didn't work" in await box.use("run_python", {"code": "1"})
+        for tool in cycle(["read_page", "get_data", "market_prices", "run_python"]):
+            if not box.calls_left:
+                break
+            await box.use(tool, {"code": "1", "url": "https://a.gov/", "source": "fred", "id": "X", "query": "q"})
+        assert sum(box.used.values()) == settings.MAX_TOOL_CALLS
+        assert "No tool calls left" in await box.use("read_page", {"url": "https://a.gov/"})
 
 
 async def test_fred_history_and_moves(stage, questions):

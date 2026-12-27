@@ -17,11 +17,20 @@ import logging
 import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from functools import partial
 
 from bot import prompts, settings
 from bot.answers import SUBMIT, Examiner, Forecast, SendBack, submit_tool
 from bot.budget import Plan
-from bot.openrouter import BadKey, FlexGone, ModelError, OpenRouter, OutOfCredit, Reply
+from bot.openrouter import (
+    BadKey,
+    FlexGone,
+    ModelError,
+    OpenRouter,
+    OutOfCredit,
+    Reply,
+    rough_tokens,
+)
 from bot.question import Question
 from bot.settings import Lane
 from bot.toolbox import DATA, PYTHON, RESEARCH_TOOLS, ToolBox, tool_forms
@@ -33,6 +42,7 @@ OFFICIAL_CHARACTERS = 4_000
 BACKUP_EVIDENCE = 24_000
 BACKUP_COST = 0.06
 LAST_BACKUP_COST = 0.02  # the cheapest model writes 40,000 tokens for this
+KEPT_FOR_LAST_BACKUP = 0.03  # nothing before it may touch this part of a question's maximum
 MEMO_RESEARCH_COST, MEMO_HARD_COST = 0.02, 0.03
 
 
@@ -75,7 +85,6 @@ class Forecaster:
     shared: Shared
     box: ToolBox
     plan: Plan
-    cost: float = 0.0
     how: str = ""
     research_ended: str = ""
     turns: list[dict] = field(default_factory=list)
@@ -84,6 +93,11 @@ class Forecaster:
     def __post_init__(self) -> None:
         self.examiner = Examiner(self.question, self.box.evidence)
         self.box.max_calls = min(self.box.max_calls, self.plan.max_tool_calls)
+
+    @property
+    def cost(self) -> float:
+        """What the question has cost so far, an earlier try included."""
+        return self.box.cost
 
     async def run(self) -> Outcome:
         started = time.monotonic()
@@ -129,7 +143,8 @@ class Forecaster:
     # ------------------------------------------------------------------
 
     async def _main(self) -> Forecast:
-        gathered = await self._gather()
+        # A second try starts from what the first one found.
+        gathered = self._evidence() if self.box.record else await self._gather()
         if self.plan.setup == "D" and not self.shared.flex_gone:
             self.how = "setup D"
             try:
@@ -152,7 +167,7 @@ class Forecaster:
         result = await self._loop(
             lane,
             normal,
-            instructions=prompts.INSTRUCTIONS,
+            instructions=prompts.instructions(self.plan.max_tool_calls),
             first=prompts.first_message(self.question, gathered),
             tools=[*forms.values(), submit_tool(self.question)],
             finish=SUBMIT,
@@ -188,7 +203,7 @@ class Forecaster:
         result = await self._loop(
             replace(settings.SOL_62_NORMAL, effort=self.plan.effort),
             None,
-            instructions=prompts.INSTRUCTIONS,
+            instructions=prompts.instructions(),
             first=prompts.forecast_from_memo(self.question, memo, self._originals(gathered)),
             tools=[forms[PYTHON], submit_tool(self.question)],
             finish=SUBMIT,
@@ -209,8 +224,10 @@ class Forecaster:
             if self.question.time_left().total_seconds() < 45:
                 self._problem("Ran out of time before a backup model could answer.")
                 return None
+            ceiling = settings.MOST_ONE_QUESTION_CAN_COST - KEPT_FOR_LAST_BACKUP
             if lane == settings.LUNA_NORMAL:  # so cheap that it always gets room to answer
                 most = self.cost + LAST_BACKUP_COST
+                ceiling = settings.MOST_ONE_QUESTION_CAN_COST
             elif self.cost + 0.02 <= settings.ABSOLUTE_STOP_COST:
                 most = min(self.cost + BACKUP_COST, settings.ABSOLUTE_STOP_COST + 0.02)
             else:
@@ -220,13 +237,14 @@ class Forecaster:
                 result = await self._loop(
                     lane,
                     None,
-                    instructions=prompts.INSTRUCTIONS,
+                    instructions=prompts.instructions(),
                     first=prompts.forecast_from_evidence(self.question, evidence),
                     tools=[submit_tool(self.question)],
                     finish=SUBMIT,
                     due=prompts.RESEARCH_IS_OVER,
                     research_stop=0.0,
                     hard_stop=most,
+                    ceiling=ceiling,
                 )
                 assert isinstance(result, Forecast)
                 return result
@@ -252,8 +270,14 @@ class Forecaster:
         due: str,
         research_stop: float,
         hard_stop: float,
+        ceiling: float = settings.MOST_ONE_QUESTION_CAN_COST - KEPT_FOR_LAST_BACKUP,
     ) -> Forecast | str:
-        """Ask, run the tools it asks for, repeat, until it hands in an accepted answer."""
+        """
+        Ask, run the tools it asks for, repeat, until it hands in an accepted answer.
+
+        The stops say when to wrap up. The ceiling is absolute: no request goes out if it could
+        take the question past it.
+        """
         items: list[dict] = [_user(first)]
         must_finish = only_finish = len(tools) == 1
         # Research can use all the money up to the hard stop, so the answer gets a bit more.
@@ -262,6 +286,7 @@ class Forecaster:
             answer_stop += settings.ANSWER_EXTRA * max(0.0, hard_stop - self.cost)
         lost = 0.0  # what research replies cost that were cut off
         cut_off = nudges = 0
+        known = counted = 0  # the conversation in tokens, and how many items that covers
         for call_number in range(1, settings.MAX_MODEL_CALLS + 1):
             left = self.question.time_left()
             if call_number > 1 and self.cost >= answer_stop:
@@ -292,6 +317,13 @@ class Forecaster:
                 or (only_finish and call_number > 2)
             )
 
+            new = rough_tokens(items[counted:], *([] if known else [instructions, tools]))
+            room = partial(
+                self._room,
+                stop=answer_stop if must_finish else hard_stop,
+                ceiling=ceiling,
+                text=known + 4 * new // 3,  # tables take more tokens than prose does
+            )
             reply = await self._ask(
                 lane,
                 normal,
@@ -299,11 +331,14 @@ class Forecaster:
                 items=items,
                 tools=tools,
                 tool_choice={"type": "function", "name": finish} if must_finish else "auto",
-                max_output_tokens=self._room(
-                    lane, normal, answer_stop if must_finish else hard_stop
-                ),
+                max_output_tokens=room,
                 session_id=f"q{self.question.question_id}-{finish}-{lane.model}",
             )
+            if reply.complete:
+                items += reply.output
+            if reply.tokens["input"]:  # OpenRouter's own count, so only what's added is estimated
+                written = reply.tokens["output"] if reply.complete else 0
+                known, counted = reply.tokens["input"] + written, len(items)
 
             if not reply.complete:
                 # It hit the length limit. Half a reply can't be sent back, so all of it is
@@ -319,7 +354,6 @@ class Forecaster:
                     raise GaveUp("replies kept being cut off")
                 items.append(_user(prompts.ANSWER_RAN_LONG))
                 continue
-            items += reply.output
             if not reply.calls:
                 nudges += 1
                 if nudges > 2:
@@ -387,11 +421,13 @@ class Forecaster:
 
     async def _ask(self, lane: Lane, normal: Lane | None, **parts) -> Reply:
         try:
-            reply = await self.shared.router.ask(lane, normal, self._time_left, **parts)
+            reply = await self.shared.router.ask(
+                lane, normal, self._time_left, charge=self._charge, **parts
+            )
         except ModelError as error:
             self.turns.append({"lane": lane.name, "error": str(error)})
             raise
-        self.cost += reply.cost
+        self._charge(reply.cost)
         self.turns.append(
             {
                 "lane": reply.lane,
@@ -407,11 +443,18 @@ class Forecaster:
         )
         return reply
 
-    def _room(self, lane: Lane, normal: Lane | None, stop: float) -> int:
-        """How long the next reply may be, so that one reply can't break the cost limit."""
-        flex_now = lane.is_flex and self._time_left() > settings.FLEX_CUTOFF
-        price = (lane if flex_now or normal is None else normal).output_price
-        affordable = int(max(0.0, stop - self.cost) / price * 1e6)
+    def _charge(self, cost: float) -> None:
+        self.box.cost += cost
+
+    def _room(self, lane: Lane, *, stop: float, ceiling: float, text: int) -> int:
+        """
+        How long the next reply may be. Up to the ceiling, the text sent with it counts at the
+        full price, because the cache can miss, and will when the price tier changes.
+        """
+        left = ceiling - self.cost - text * lane.input_price / 1e6
+        if left < settings.MIN_OUTPUT_TOKENS * lane.output_price / 1e6:
+            raise GaveUp("another request might have cost more than one question may")
+        affordable = int(min(stop - self.cost, left) / lane.output_price * 1e6)
         return max(settings.MIN_OUTPUT_TOKENS, min(settings.MAX_OUTPUT_TOKENS, affordable))
 
     # ------------------------------------------------------------------
@@ -447,21 +490,23 @@ class Forecaster:
         return "\n\n".join([gathered, *data])[:BACKUP_EVIDENCE]
 
     def _evidence(self) -> str:
-        """Everything gathered so far as plain text, newest first when it's too long."""
+        """
+        Everything gathered so far as plain text. When it's too long, that's the head start,
+        which holds the question's own source, and then the newest.
+        """
         parts = []
         for entry in self.box.record:
             output = entry["output"]
             text = "\n\n".join(output) if isinstance(output, list) else str(output)
             parts.append(f"{entry['tool']} {entry['input']}:\n{text}")
+        left = BACKUP_EVIDENCE
         kept: list[str] = []
-        used = 0
-        for part in reversed(parts):
-            if used + len(part) > BACKUP_EVIDENCE:
-                part = part[: max(0, BACKUP_EVIDENCE - used)]
-            if part:
+        for part in reversed(parts[1:]):
+            most = left - min(len(parts[0]), BACKUP_EVIDENCE // 2)
+            if part := part[: max(0, most)]:
                 kept.insert(0, part)
-                used += len(part)
-        return "\n\n".join(kept)
+                left -= len(part)
+        return "\n\n".join([*(part[:left] for part in parts[:1]), *kept])
 
 
 def _user(text: str) -> dict:

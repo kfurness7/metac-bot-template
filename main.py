@@ -222,8 +222,9 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
     )
-    for name in ("forecasting_tools", "httpx", "urllib3", "yfinance", "trafilatura", "pypdf"):
+    for name in ("forecasting_tools", "httpx", "urllib3", "yfinance", "trafilatura"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    logging.getLogger("pypdf").setLevel(logging.ERROR)  # it warns about every unusual font
 
     if given.command == "run":
         job = run(LiveRun)

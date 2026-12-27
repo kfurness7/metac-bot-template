@@ -98,6 +98,36 @@ async def test_every_kind_of_hiccup_is_retried(stage, trouble):
         assert reply.text == "ok"
 
 
+async def test_the_normal_price_buys_a_shorter_reply(stage):
+    """The length is worked out again when the price changes halfway through the waiting."""
+    async with stage(lambda r, _: flex_busy() if r.get("service_tier") == "flex" else ANSWER) as s:
+        parts = {**PARTS, "max_output_tokens": lambda lane: 900 if lane.is_flex else 450}
+        await s.router.ask(settings.SOL_FLEX, settings.SOL_NORMAL, closes_in(hours=2), **parts)
+        lengths = [request["max_output_tokens"] for request in s.openrouter.requests]
+        assert set(lengths[:-1]) == {900} and lengths[-1] == 450
+
+
+@pytest.mark.parametrize(
+    ("trouble", "costs"),
+    [
+        (flex_busy(), 0),  # refusals are free
+        (Failure(hang_up=True), pytest.approx(1.25 * 10_000 / 1e6, rel=0.02)),  # it had 10,000 tokens
+        (Failure(midway=True, body={"status": "failed", "usage": {"cost": 0.004},
+                                    "error": {"code": "server_error", "message": "x"}}), 0.004),
+    ],
+)  # fmt: skip
+async def test_requests_that_die_halfway_are_paid_for(stage, trouble, costs):
+    charged = []
+    text = [{"type": "input_text", "text": "word " * 8_000}]
+    parts = {**PARTS, "items": [{"type": "message", "role": "user", "content": text}]}
+    async with stage(lambda _, n: trouble if n == 1 else ANSWER) as s:
+        reply = await s.router.ask(
+            settings.SOL_FLEX, settings.SOL_NORMAL, closes_in(hours=3), charge=charged.append, **parts
+        )
+        assert charged == [costs]
+        assert s.router.usage.cost == pytest.approx(charged[0] + reply.cost)
+
+
 async def test_an_option_openrouter_rejects_is_dropped(stage):
     """If an optional setting stops being accepted, the forecast must still go out."""
 

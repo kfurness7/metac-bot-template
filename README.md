@@ -21,26 +21,29 @@ Do these in order. Steps 1 to 4 are free.
 1. In this repo, open **Settings**. Under **General**, scroll to **Features** and tick **Issues**. That's how the bot reaches you: it opens an issue, and GitHub emails it to you.
 2. Open the **Actions** tab. If it shows **I understand my workflows, go ahead and enable them**, click that.
 3. On the same tab, click **4. Forecast in contests** on the left. If you see an **Enable workflow** button, press it. Do the same for **5. Weekly review**. Both do nothing until step 8.
+4. Turn on two-factor sign-in **before February 7, 2027**. GitHub requires it by then. Click your profile picture, then **Settings > Password and authentication > Enable two-factor authentication**. Scan the code with an authenticator app on your phone, and keep the recovery codes somewhere safe. If you miss the date, the bot keeps running, but GitHub's website stays locked until you do this.
 
-### 2. Make three accounts
+### 2. Make four accounts
 
 | Where | What to do | You get |
 |---|---|---|
 | [Metaculus](https://www.metaculus.com/accounts/settings/bots/) | Sign up, open **My Forecasting Bots** and click **Create Bot** | The bot's token |
 | [OpenRouter](https://openrouter.ai/settings/keys) | Create a key with a **credit limit of $47 that never resets**. Don't buy any credit yet | An API key |
 | [Exa](https://dashboard.exa.ai) | Sign up. It has free credit every month and doesn't need a card | An API key |
+| [Tavily](https://tavily.com) | Sign up for the free plan. It doesn't need a card either. It takes over if Exa's credit runs out in a busy month | An API key |
 
 Why $47? OpenRouter adds a 5.5% fee, so $47 of credit costs $49.59.
 
 ### 3. Save the keys
 
-Open **Settings > Secrets and variables > Actions**. On the **Secrets** tab, click **New repository secret** and add these three. The names have to match exactly.
+Open **Settings > Secrets and variables > Actions**. On the **Secrets** tab, click **New repository secret** and add these four. The names have to match exactly.
 
 | Name | Secret |
 |---|---|
 | `METACULUS_TOKEN` | The bot's token from Metaculus |
 | `OPENROUTER_API_KEY` | The OpenRouter key |
 | `EXA_API_KEY` | The Exa key |
+| `TAVILY_API_KEY` | The Tavily key. The bot also runs without this one, but then it may lose web search at the end of a busy month |
 
 Never put a key anywhere else. This repo is public.
 
@@ -56,9 +59,9 @@ Open the **Actions** tab, click **1. Check setup (free)**, then **Run workflow**
 
 | Average per question | What happens next |
 |---|---|
-| Under 9 cents | Claude raises the limits on research, so money that would go unused buys more research. A second practice run is up to you |
+| Under 9 cents | Part of the budget would go unused. Claude suggests what it should buy, and you decide |
 | 9 to 11 cents | Go on to step 6 |
-| Over 11 cents | Switch to setup C, the backup, and practice with that |
+| Over 11 cents | Claude lowers the research limits a little, or you switch to setup C, the backup |
 
 Unused credit can't be refunded after 24 hours. That's why you buy it in two parts, and only once the free check passes.
 
@@ -132,19 +135,18 @@ These are estimates for the season plus a MiniBench rehearsal, 395 questions in 
 
 | Setup | Cents per question | Total |
 |---|---|---|
-| **D on the half-price tier** (the main setup): GPT-6.1 Sol does everything | About 7 (4 to 12) | $29 ($18 to $47) |
-| D at the normal price | About 14 (9 to 23) | $57 ($36 to $95) |
-| C (the backup): GPT-6 Luna researches, GPT-6.2 Sol forecasts | About 8 (5 to 12) | $32 ($20 to $50) |
+| **D** (the main setup): GPT-6.1 Sol does everything, at half price | About 10 (6 to 11) | $42 ($25 to $46) |
+| **C** (the backup): GPT-6 Luna researches, GPT-6.2 Sol forecasts | About 8 (5 to 12) | $32 ($20 to $50) |
 
-The amount the bot sends to the AI was measured. How long the AI thinks is an assumption: if it thinks twice as long, D comes to about 12 cents. The practice run shows the real number.
+Practice runs, the test post and the weekly reviews add $2 to $3.
 
-If D comes in under 9 cents, its research limits go up until a question averages 10 to 11 cents. That brings the total to about $45 to $49, and the season budget still keeps it under $50.
+The first practice run, on December 27, 2026, came to 3 cents a question, with about 8 look-ups each. Since then the bot has been told to look up three to four times as much, to put the rest of the budget to use. The 10 cents is an estimate until the next practice run. A question the bot can't answer at the half price costs about 12 cents and gets less research.
 
 What keeps it under $50:
 
 - The key's $47 limit and the prepaid credit. Nothing in this code can get past those.
 - Every request says the highest price it will accept.
-- Each question has a cap on cost, searches and other steps.
+- Each question has a cap on cost, searches and other steps. Even if everything goes wrong, one question can't cost more than 32 cents.
 - If money runs short, the bot switches to cheaper ways of working. It doesn't skip questions.
 - Practice runs and test posts refuse to start once $12 is spent.
 
@@ -157,7 +159,7 @@ The bot opens an issue called **The forecasting bot needs a look** and says what
 | The outside timer has gone quiet | Check the job on cron-job.org. Error 401 means the GitHub token expired: make a new one and paste it in |
 | The credit or spending limit has run out | If you've only bought the first $15 of credit, buy the other $32. Otherwise the $50 is used up |
 | OpenRouter doesn't accept the key | Make a new key and update the `OPENROUTER_API_KEY` secret |
-| The free search credit is used up | Nothing breaks. A free [Tavily](https://tavily.com) key, saved as the secret `TAVILY_API_KEY`, fills the gap |
+| The free search credit is used up | Forecasts still go out, but without web search. Add the free Tavily key if you haven't yet (steps 2 and 3) |
 | OpenRouter no longer offers the half-price tier | Nothing. The bot has already moved to setup C |
 | Missed: a question closed without a forecast | A closed question can't be recovered. If it happens more than once, ask Claude to look into it |
 

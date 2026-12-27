@@ -30,7 +30,7 @@ How the money works:
 - Never test on open or upcoming questions. Closed questions and the unscored Bot Testing Area are fine.
 - Never rerun a question because someone dislikes the answer.
 - Never let the owner's opinion, or anyone else's, influence a forecast. If they share one about an open question, don't act on it.
-- Never read or copy the community prediction, and don't scrape Metaculus pages. The bot blocks `metaculus.com` for this reason. The question's `api_json` holds the community prediction, so never pass it to a model.
+- Never read or copy the community prediction, and don't scrape Metaculus pages. The bot blocks `metaculus.com` for this reason, also behind redirects and in search services' copies. The question's `api_json` holds the community prediction, so never pass it to a model.
 - Every forecast needs a private comment that explains it. One prize-eligible bot per person. The participation form has to be filled in every season.
 
 ## Decisions (approved December 24, 2026)
@@ -43,11 +43,12 @@ How the money works:
 | Every request carries a **price ceiling** | Without one, OpenRouter would quietly charge double if flex disappeared |
 | **One reply may be 24,000 tokens long.** If a reply is cut off during research, it's lost, but the bot keeps researching | OpenAI advises leaving 25,000. Forcing the answer at that point wasted what research could still find |
 | **The final answer may go 30% past the main model's 16-cent stop.** The most a question can cost is still 32 cents | One long reply can use up those 16 cents. In a simulation, such questions otherwise never got the main model's answer |
-| **If the ten practice questions average under 9 cents, raise the search, page and tool-call limits** until they average 10 to 11 cents | About $15 would go unused otherwise. The season budget rules and the $47 limit stay as they are |
+| **The bot is told that most questions need 25 to 35 tool calls**, with limits to match, aiming for 10 to 11 cents a question (December 27) | The first practice run cost 3.0 cents a question, so about $30 would have gone unused. The season budget rules and the $47 limit stay as they are |
+| **No request goes out if it could take a question past 32 cents**, with all its text counted at the full price. Requests that die halfway and a second try count too | Long research makes every request bigger, and the cache can miss. In a test built to go wrong, one question cost over $5 without this |
 | **Setup C is the backup:** GPT-6 Luna researches, GPT-6.2 Sol forecasts | Used if flex goes away, or if D averages over 11 cents in the dry run |
 | **Caps per question** on cost and tool calls, plus a season budget (`bot/settings.py`, `bot/budget.py`) | Keeps everything under $50. When money runs short the bot gets cheaper, never silent |
 | **$47 of credit, bought as $15 and later $32**, with a $47 limit on the key and auto top-up off | $47 costs $49.59 with OpenRouter's fee. Unused credit can't be refunded after 24 hours |
-| **Exa for search.** Tavily's free plan is built in and only used if its key is added | Neither has a payment card, so neither can charge money |
+| **Exa for search, with Tavily's free plan as the backup** for searches and pages. Tavily needs its own key | A question now uses 8 to 9 cents of Exa's $10 a month, so that covers about 120 questions. Going by Spring 2026, a month has 105 to 110. New accounts also get $20 once. Neither has a payment card, so neither can charge money |
 | Yes/no forecasts stay between **2% and 98%**, or 1% and 99% once the code has checked a quote on the official source | The most common disaster is treating an open question as already decided |
 | **No automatic confidence correction.** After 100 resolved questions the weekly review reports on it | Another bot maker tested this on 364 questions and lost 3 to 5 points on each |
 | **Same setup in the rehearsal as in the season** | So the rehearsal proves something |
@@ -65,34 +66,51 @@ second top model first, then a critic that challenges each forecast until the tw
 
 ## Where things stand
 
-December 24, 2026: built and merged. The free setup check passed on GitHub's machines, so
-Cloudflare doesn't block them. The keys, the key's limit, flex, search, the data sources, the Python
-box, alerts and timers all work. No credit has been bought yet, and nothing has asked a real model or
-posted. Next comes the dry run, which decides between setups D and C, and whether the research limits
-go up. Update this section as steps get done.
+December 27, 2026:
 
-### Raising the research limits
+- $15 of credit is bought, about $0.32 of it is spent, and the key's limit is $47.
+- The first practice run passed on setup D: 10 of 10 answers valid, 3.0 cents a question, no reply
+  cut off, every reply at half price. The test post worked too.
+- The owner is setting up the cron-job.org timer.
+- The research limits went up afterwards. The real model hasn't run with them yet.
 
-Only after the first dry run, and only if it averages under 9 cents. **A second dry run needs its
-own yes.** The limits are together in `bot/settings.py`.
+Next comes a second practice run, about $1. **It needs the owner's yes.** Update this section as
+steps get done.
 
-- Raise `USUAL_TOOL_CALLS` along with them. The owner has agreed to that. The bot mostly stops by
-  itself, so the limits alone hardly change the cost: in a simulation, from 8.5 to 8.6 cents.
-- The report's lines on why research ended and which tool calls were refused show what held it
-  back. `MAX_MODEL_CALLS` and the 10-cent research stop can do that too.
-- More searches use more of Exa's free credit. The report shows how much ten questions took.
+### The research limits
+
+What the bot is told decides the cost. In the first practice run it was told "3 to 7" tool calls
+and used about 8, and every question ended because it felt it had enough. A simulation fitted to
+that run says:
+
+| Tool calls used | Cents a question | Exa credit, in cents |
+|---|---|---|
+| 8 (the first practice run) | 3.0 | 2.6 |
+| 18 | 6.0 | 5.2 |
+| 25 | 8.3 | 7.1 |
+| 30 | 9.7 | 8.1 |
+| 33 | 10.5 | 8.7 |
+
+- `USUAL_TOOL_CALLS` in `bot/settings.py` is that number. The limits next to it only have to stay
+  out of its way.
+- The 10-cent research stop holds the average near 11 cents, however much the bot would like to
+  look up. That's only true while the cache works, and the practice report shows its share.
+- **If the second practice run averages under 9 cents, the owner decides what the rest buys.** The
+  suggestion is a second, separate forecast averaged with the first, made only when the first was
+  cheap. It isn't built.
+- If it averages over 11 cents, lower `USUAL_TOOL_CALLS` before thinking of setup C.
 - The 32-cent maximum per question, the season budget rules and the $47 limit stay as they are.
-  Longer research makes every request bigger, so check that the maximum still holds.
 
 ## Dates
 
 Each step still needs the owner's yes.
 
-- Week of January 4, 2027: buy the first $15 of credit, dry run, one test post.
-- **January 11:** MiniBench rehearsal, about 60 questions, $4 to $7.
+- **January 11, 2027:** MiniBench rehearsal, about 60 questions, about $6.
 - **By January 22:** buy the other $32, fill in the participation form, switch the season on. The
   setup check found one season question already open. It closes January 25 at 05:59 UTC.
 - **January 25:** the season's other questions start opening.
+- **Before February 7:** the owner turns on two-factor sign-in, which GitHub requires by then. If
+  that's late, GitHub's website locks until it's on. Existing tokens, and so the timer, keep working.
 
 ## How it works
 
